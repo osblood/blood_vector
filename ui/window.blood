@@ -6,7 +6,7 @@
 namespace hvector_ui
 
 /// Available headless visual capture scenes.
-pub const SCENES: [str; 6] = ["canvas", "canvas_light", "shapes", "layers", "export_modal", "empty"]
+pub const SCENES: [str; 8] = ["canvas", "canvas_light", "shapes", "fx_panel", "mandala", "layers", "export_modal", "empty"]
 
 /// Convert a `vec_doc.Color` into PoraUI's `PickerColor`.
 pub fn to_picker_color(c: vec_doc.Color) -> poraui.core.PickerColor {
@@ -57,7 +57,16 @@ pub struct Model {
     pub release_images: Vec<ui.ImageId> = []
     pub dirty_canvas: bool = true
     pub active_fill: vec_doc.Color = vec_doc.Color.rgb(232, 87, 63)
+    pub active_grad_end: vec_doc.Color = vec_doc.Color.rgb(59, 130, 246)
+    pub grad_angle: f64 = 45.0
     pub active_stroke: vec_doc.Color = vec_doc.Color.rgb(226, 232, 240)
+    pub blend_steps: u64 = 12
+    pub radial_count: u64 = 10
+    pub radial_radius: f64 = 110.0
+    pub grid_rows: u64 = 2
+    pub grid_cols: u64 = 3
+    pub warp_style: str = "arc"
+    pub warp_bend_pct: f64 = 35.0
     pub layer_filter: str = ""
     pub drag: CanvasDrag = .None
     // Overlays & file dialogs
@@ -354,9 +363,27 @@ pub fn scene(name: str, dark: bool) -> Model {
         "layers" => {
             let m = Model.new(vec_doc.Document.demo_neon_drive(), dark)
             m.session.show_grid = false
-            m.right_tab = 1
+            m.right_tab = 2
             if m.session.doc.items.len() >= 2 {
                 m.session.select_only(m.session.doc.items[m.session.doc.items.len() - 2].id)
+            }
+            m
+        }
+        "fx_panel" => {
+            let m = Model.new(vec_doc.Document.demo_ribbons(), dark)
+            m.session.show_grid = false
+            m.right_tab = 1
+            if m.session.doc.items.len() >= 2 {
+                m.session.selected = [m.session.doc.items[0].id, m.session.doc.items[1].id]
+            }
+            m
+        }
+        "mandala" => {
+            let m = Model.new(vec_doc.Document.demo_mandala(), dark)
+            m.session.show_grid = false
+            m.right_tab = 0
+            if !m.session.doc.items.is_empty() {
+                m.session.select_only(m.session.doc.items[m.session.doc.items.len() - 1].id)
             }
             m
         }
@@ -407,9 +434,36 @@ pub enum Msg {
     Rotate { deg: f64 }
     Scale { factor: f64 }
     PickFillSwatch { event: poraui.ColorEvent }
+    PickGradEndSwatch { event: poraui.ColorEvent }
+    SetGradAngle { deg: f32 }
     ClearFill
     SetStrokeWidth { w: f64 }
     SetOpacity { pct: f32 }
+    SetTextContent { value: str }
+    SetTextSize { size: f32 }
+    SetTextSpacing { spacing: f32 }
+    ToggleTextBold
+    // FX & Live Generators
+    SetOuterGlowEnabled { enabled: bool }
+    PickGlowColor { event: poraui.ColorEvent }
+    SetOuterGlowRadius { radius: f32 }
+    SetOuterGlowOpacity { pct: f32 }
+    SetDropShadowEnabled { enabled: bool }
+    SetDropShadowRadius { radius: f32 }
+    SetDropShadowOpacity { pct: f32 }
+    SetBlendSteps { steps: u64 }
+    ApplyLiveBlend
+    SetRadialCount { count: u64 }
+    SetRadialRadius { radius: f32 }
+    ApplyRadialRepeat
+    SetGridDims { rows: u64, cols: u64 }
+    ApplyGridRepeat
+    SetWarpStyle { style: str }
+    SetWarpBend { pct: f32 }
+    ApplyEnvelopeWarp
+    SelectArtboard { idx: u64 }
+    PickArtboardBg { event: poraui.ColorEvent }
+    ToggleSmartGuides
     RunCmd { id: str, params: str }
     ZoomIn
     ZoomOut
@@ -583,6 +637,12 @@ priv fn handle_canvas_input(mut s: Model, e: ui.InputEvent) {
                         let _ = s.session.execute("draw.line", "{\"x1\":${vec_geom.fmt_num(start.x, 1)},\"y1\":${vec_geom.fmt_num(start.y, 1)},\"x2\":${vec_geom.fmt_num(x2, 1)},\"y2\":${vec_geom.fmt_num(y2, 1)},\"stroke\":\"$fill_hex\",\"stroke_width\":3}")
                         s.mark_edited()
                     }
+                    .Dimension => {
+                        let x2 = if dragged { cur.x } else { start.x + 180.0 }
+                        let y2 = if dragged { cur.y } else { start.y }
+                        let _ = s.session.execute("draw.dimension", "{\"x1\":${vec_geom.fmt_num(start.x, 1)},\"y1\":${vec_geom.fmt_num(start.y, 1)},\"x2\":${vec_geom.fmt_num(x2, 1)},\"y2\":${vec_geom.fmt_num(y2, 1)},\"offset\":-28,\"unit\":\"px\",\"precision\":1}")
+                        s.mark_edited()
+                    }
                     .Pen | .Pencil => {
                         let x2 = if dragged { cur.x } else { start.x + 160.0 }
                         let y2 = if dragged { cur.y } else { start.y }
@@ -657,6 +717,7 @@ priv fn draw_top_bar(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
         poraui.button(mut v, "btn_zin", "Zoom In", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ZoomIn), icon_only: true }, .ZoomIn)
         poraui.toggle_button(mut v, "btn_grid", "Grid", s.session.show_grid, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Grid2x2), icon_only: true }, .ToggleGrid)
         poraui.toggle_button(mut v, "btn_snap", "Snap", s.session.snap_to_grid, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Target), icon_only: true }, .ToggleSnap)
+        poraui.toggle_button(mut v, "btn_guides", "Smart Guides", s.session.smart_guides, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Compass), icon_only: true }, .ToggleSmartGuides)
         poraui.separator(mut v, "sep_cmd", .Vertical, t)
 
         // Command Palette & Theme
@@ -678,7 +739,7 @@ priv fn draw_tool_rail(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
         border: .Some(poraui.ink(t.border))
         border_w: 1.0
     })
-    let tools: [(vec_engine.Tool, poraui.theme.IconName, str); 13] = [
+    let tools: [(vec_engine.Tool, poraui.theme.IconName, str); 14] = [
         (.Select, .MousePointer2, "tool_select"),
         (.DirectSelect, .Waypoints, "tool_direct"),
         (.Pen, .Pencil, "tool_pen"),
@@ -689,6 +750,7 @@ priv fn draw_tool_rail(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
         (.Star, .Star, "tool_star"),
         (.Line, .MoveUpRight, "tool_line"),
         (.Text, .Type, "tool_text"),
+        (.Dimension, .Compass, "tool_dim"),
         (.Eyedropper, .Pipette, "tool_eyedropper"),
         (.Hand, .Move, "tool_hand"),
         (.Zoom, .ZoomIn, "tool_zoom"),
@@ -744,6 +806,45 @@ priv fn draw_properties_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>
         }
     }
 
+    // 1b. Contextual Character / Typography Card (shown when a Text item is selected!)
+    if sel is .Some(it) {
+        if it.kind is .Text { content, font_size, bold, letter_spacing, .. } {
+            poraui.card(mut v, "card_type", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 8.0 }) { mut v =>
+                v.row("ty_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    poraui.text(mut v, "lbl_ty", "Character / Typography", t, poraui.Text { size: 11.0, muted: true })
+                    v.spacer("sp", .Fill, .Hug)
+                    poraui.switch(mut v, "ty_bold", "Bold", bold, t, poraui.Choice { size: .Sm }, .ToggleTextBold)
+                }
+                poraui.input(mut v, "ty_content", "Text content", content, t, poraui.Input { size: .Sm }, { move val => Msg.SetTextContent { value: move val } })
+                poraui.slider(mut v, "ty_size", "Font Size (pt)", font_size.to_f32(), t, poraui.Slider {
+                    min: 10.0, max: 120.0, step: 2.0, width: 256.0
+                }) { sz => Msg.SetTextSize { size: sz } }
+                poraui.slider(mut v, "ty_track", "Tracking (px)", letter_spacing.to_f32(), t, poraui.Slider {
+                    min: -4.0, max: 20.0, step: 1.0, width: 256.0
+                }) { sp => Msg.SetTextSpacing { spacing: sp } }
+            }
+        }
+        if it.kind is .Dimension { dim_kind, unit, precision, .. } {
+            poraui.card(mut v, "card_dim", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 8.0 }) { mut v =>
+                poraui.text(mut v, "lbl_dim", "Dimension Annotation", t, poraui.Text { size: 11.0, muted: true })
+                v.row("dim_kind_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    for dk in ["linear", "radius", "angle"] {
+                        poraui.toggle_button(mut v, "dk_$dk", dk, dim_kind == dk, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .RunCmd { id: "dimension.update", params: "{\"kind\":\"$dk\"}" })
+                    }
+                }
+                v.row("dim_unit_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    for du in ["px", "mm", "in"] {
+                        poraui.toggle_button(mut v, "du_$du", du, unit == du, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .RunCmd { id: "dimension.update", params: "{\"unit\":\"$du\"}" })
+                    }
+                    v.spacer("sp", .Fill, .Hug)
+                    for dp in [0u64, 1u64, 2u64] {
+                        poraui.toggle_button(mut v, "dp_$dp", ".${dp}", precision == dp, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .RunCmd { id: "dimension.update", params: "{\"precision\":$dp}" })
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Transform card
     poraui.card(mut v, "card_transform", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 8.0 }) { mut v =>
         v.row("tr_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
@@ -777,13 +878,13 @@ priv fn draw_properties_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>
         }
     }
 
-    // 3. Appearance card (Fill swatches, Gradient, Stroke, Opacity slider, Blend)
+    // 3. Appearance card (Fill swatches, Gradient Stops & Angle, Stroke Width/Cap/Join/Dash, Blend, Opacity)
     poraui.card(mut v, "card_appear", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 8.0 }) { mut v =>
         v.row("app_hdr", ui.Box { w: .Fill, align: .Center, gap: 4.0 }) { mut v =>
             poraui.text(mut v, "lbl_app", "Appearance", t, poraui.Text { size: 11.0, muted: true })
             v.spacer("sp", .Fill, .Hug)
-            poraui.button(mut v, "grad_lin", "Linear", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_gradient", params: "{\"kind\":\"linear\",\"from\":\"#ff5e62\",\"to\":\"#3b82f6\"}" })
-            poraui.button(mut v, "grad_rad", "Radial", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_gradient", params: "{\"kind\":\"radial\",\"from\":\"#ffb347\",\"to\":\"#7b2d8e\"}" })
+            poraui.button(mut v, "grad_lin", "Linear", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_gradient", params: "{\"kind\":\"linear\",\"angle\":${vec_geom.fmt_num(s.grad_angle, 0)},\"from\":\"${s.active_fill.to_hex()}\",\"to\":\"${s.active_grad_end.to_hex()}\"}" })
+            poraui.button(mut v, "grad_rad", "Radial", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_gradient", params: "{\"kind\":\"radial\",\"from\":\"${s.active_fill.to_hex()}\",\"to\":\"${s.active_grad_end.to_hex()}\"}" })
             poraui.button(mut v, "fill_none", "None", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .ClearFill)
         }
         let palette: Vec<poraui.core.PickerColor> = [
@@ -798,12 +899,29 @@ priv fn draw_properties_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>
         poraui.color_swatch_picker(mut v, "fill_swatches", palette.view_of(), to_picker_color(cur_fill), t) { move ev =>
             Msg.PickFillSwatch { event: move ev }
         }
+        let is_grad = if sel is .Some(it) { (it.style.fill is .Linear { .. }) || (it.style.fill is .Radial { .. }) } else { false }
+        if is_grad {
+            poraui.text(mut v, "g_end_lbl", "Gradient End Stop & Angle", t, poraui.Text { size: 11.0, muted: true })
+            poraui.color_swatch_picker(mut v, "grad_end_swatches", palette.view_of(), to_picker_color(s.active_grad_end), t) { move ev =>
+                Msg.PickGradEndSwatch { event: move ev }
+            }
+            poraui.slider(mut v, "grad_ang_slider", "Gradient Angle (deg)", s.grad_angle.to_f32(), t, poraui.Slider {
+                min: 0.0, max: 360.0, step: 15.0, width: 256.0
+            }) { deg => Msg.SetGradAngle { deg } }
+        }
         let cur_sw = if sel is .Some(it) {
             if it.style.stroke is .Some(st) { st.width } else { 0.0 }
         } else { 0.0 }
+        let cur_cap: vec_doc.LineCap = if sel is .Some(it) {
+            if it.style.stroke is .Some(st) { st.cap } else { .Butt }
+        } else { .Butt }
+        let cur_join: vec_doc.LineJoin = if sel is .Some(it) {
+            if it.style.stroke is .Some(st) { st.join } else { .Miter }
+        } else { .Miter }
         let is_dashed = if sel is .Some(it) {
             if it.style.stroke is .Some(st) { !st.dash.is_empty() } else { false }
         } else { false }
+        let cur_blend: vec_doc.BlendMode = if sel is .Some(it) { it.style.blend } else { .Normal }
         v.row("stroke_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
             poraui.text(mut v, "st_lbl", "Stroke", t, poraui.Text { size: 11.0, muted: true })
             let widths: [f64; 5] = [0.0, 1.0, 2.0, 4.0, 8.0]
@@ -817,17 +935,25 @@ priv fn draw_properties_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>
                 }, .SetStrokeWidth { w })
             }
         }
-        v.row("stroke_opt", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-            poraui.switch(mut v, "sw_dash", "Dashed", is_dashed, t, poraui.Choice { size: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: if is_dashed { "{\"dashed\":false}" } else { "{\"dashed\":true,\"cap\":\"round\"}" } })
+        v.row("cap_join_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            poraui.toggle_button(mut v, "cap_butt", "Butt", cur_cap == .Butt, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: "{\"cap\":\"butt\"}" })
+            poraui.toggle_button(mut v, "cap_rnd", "Rnd", cur_cap == .Round, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: "{\"cap\":\"round\"}" })
+            poraui.toggle_button(mut v, "jn_mit", "Mtr", cur_join == .Miter, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: "{\"join\":\"miter\"}" })
+            poraui.toggle_button(mut v, "jn_bev", "Bvl", cur_join == .Bevel, t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: "{\"join\":\"bevel\"}" })
+        }
+        v.row("stroke_opt", ui.Box { w: .Fill, align: .Center, gap: 4.0 }) { mut v =>
+            poraui.switch(mut v, "sw_dash", "Dash", is_dashed, t, poraui.Choice { size: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_stroke_style", params: if is_dashed { "{\"dashed\":false}" } else { "{\"dashed\":true,\"cap\":\"round\"}" } })
             v.spacer("sp", .Fill, .Hug)
-            poraui.button(mut v, "btn_blend", "Multiply", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_blend", params: "{\"mode\":\"multiply\"}" })
+            poraui.toggle_button(mut v, "bm_norm", "Nrm", cur_blend == .Normal, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_blend", params: "{\"mode\":\"normal\"}" })
+            poraui.toggle_button(mut v, "bm_mul", "Mul", cur_blend == .Multiply, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_blend", params: "{\"mode\":\"multiply\"}" })
+            poraui.toggle_button(mut v, "bm_scr", "Scr", cur_blend == .Screen, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, disabled: !has_sel }, .RunCmd { id: "style.set_blend", params: "{\"mode\":\"screen\"}" })
         }
         let op_pct: f32 = if sel is .Some(it) { (it.style.opacity * 100.0).to_f32() } else { 100.0 }
         poraui.slider(mut v, "opacity_slider", "Opacity %", op_pct, t, poraui.Slider {
             min: 0.0
             max: 100.0
             step: 5.0
-            width: 260.0
+            width: 256.0
             disabled: !has_sel
         }) { pct => Msg.SetOpacity { pct } }
     }
@@ -853,6 +979,10 @@ priv fn draw_properties_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>
             poraui.button(mut v, "pf_exc", "Exclude", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, icon: .Some(.Scissors), full_width: true, disabled: !can_bool }, .BooleanOp { op: "exclude" })
         }
         v.row("pf_r3", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            poraui.button(mut v, "op_clip", "Clip Mask", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Crop), full_width: true, disabled: !can_bool }, .RunCmd { id: "object.make_clip_mask", params: "{}" })
+            poraui.button(mut v, "op_unclip", "Release", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, disabled: !has_sel }, .RunCmd { id: "object.release_clip_mask", params: "{}" })
+        }
+        v.row("pf_r4", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
             poraui.button(mut v, "op_path", "To Path", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, disabled: !has_sel }, .RunCmd { id: "path.convert_to_path", params: "{}" })
             poraui.button(mut v, "op_rev", "Reverse", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, disabled: !has_sel }, .RunCmd { id: "path.reverse", params: "{}" })
             poraui.button(mut v, "op_out", "Outline", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, disabled: !has_sel }, .RunCmd { id: "path.outline_stroke", params: "{}" })
@@ -929,62 +1059,36 @@ priv fn draw_layers_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-/// Right Inspector: Undo/Redo History tab using PoraUI cards and buttons.
-priv fn draw_history_tab(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
-    poraui.card(mut v, "hist_card", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 8.0 }) { mut v =>
-        v.row("h_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            poraui.button(mut v, "h_undo", "Undo (${s.session.history.past.len()})", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, icon: .Some(.Undo2), full_width: true, disabled: !s.session.history.can_undo() }, .Undo)
-            poraui.button(mut v, "h_redo", "Redo (${s.session.history.future.len()})", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, icon: .Some(.Redo2), full_width: true, disabled: !s.session.history.can_redo() }, .Redo)
-        }
-        poraui.separator(mut v, "h_sep", .Horizontal, t)
-        if s.session.history.past.is_empty() {
-            poraui.empty_state(mut v, "empty_hist", t, poraui.EmptyState {
-                title: "Clean History"
-                description: "Edits, transforms, and Pathfinder operations appear here."
-                icon: .Some(.History)
-            }) { _ => () }
-        } else {
-            let n = s.session.history.past.len()
-            let shown = std.num.min(n, 14u64)
-            for rev in 0..shown {
-                let idx = n - 1 - rev
-                let entry = s.session.history.past[idx].clone()
-                v.row("hist_$idx", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    poraui.chip(mut v, "hnum_$idx", "#${idx + 1}", t, poraui.Chip { size: .Sm, variant: .Soft })
-                    poraui.text(mut v, "hlbl_$idx", entry.label, t, poraui.Text { size: 12.0 })
-                }
-            }
-        }
-    }
-}
-
-/// Right Studio Inspector Dock built with PoraUI underlined `poraui.tabs` (`secondary: true`).
+/// Right Studio Inspector Dock built with PoraUI underlined `poraui.tabs` (`secondary: true`): Props | FX | Layers | Boards.
 priv fn draw_inspector_dock(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
     let dock_st = v.style(ui.Style {
         bg: .Some(poraui.ink(t.surface))
         border: .Some(poraui.ink(t.border))
         border_w: 1.0
     })
-    let tab_items: [poraui.Item; 3] = [
-        poraui.Item { key: "props", label: "Properties" },
+    let tab_items: [poraui.Item; 4] = [
+        poraui.Item { key: "props", label: "Props" },
+        poraui.Item { key: "fx", label: "FX" },
         poraui.Item { key: "layers", label: "Layers" },
-        poraui.Item { key: "history", label: "History" },
+        poraui.Item { key: "boards", label: "Boards" },
     ]
     v.col("inspector_dock", ui.Box { w: .Fixed(308.0), h: .Fill, gap: 0.0, style: dock_st }) { mut v =>
         v.row("dock_tabs_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 2.0) }) { mut v =>
             poraui.tabs(mut v, "inspector_tabs", tab_items, s.right_tab, t, poraui.Tabs {
                 secondary: true
                 size: .Sm
-                item_width: 92.0
+                item_width: 68.0
             }) { nav => Msg.SwitchRightTab { nav } }
         }
         v.scroll("inspector_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 10.0 }) { mut v =>
             if s.right_tab == 0 {
                 draw_properties_tab(s, t, mut v)
             } else if s.right_tab == 1 {
+                draw_fx_tab(s, t, mut v)
+            } else if s.right_tab == 2 {
                 draw_layers_tab(s, t, mut v)
             } else {
-                draw_history_tab(s, t, mut v)
+                draw_boards_tab(s, t, mut v)
             }
         }
     }
@@ -1119,6 +1223,24 @@ impl ui.App<Msg> for Model {
                     }
                 }
             }
+            .PickGradEndSwatch { event } => {
+                if event is .Choose { value, target, from_key } {
+                    if from_key { cmds.focus(target) }
+                    let hex = value.to_hex()
+                    if vec_doc.Color.parse(hex) is .Some(c) { s.active_grad_end = c }
+                    if !s.session.selected.is_empty() {
+                        let _ = s.session.execute("style.set_gradient", "{\"kind\":\"linear\",\"angle\":${vec_geom.fmt_num(s.grad_angle, 0)},\"from\":\"${s.active_fill.to_hex()}\",\"to\":\"$hex\"}")
+                        s.mark_edited()
+                    }
+                }
+            }
+            .SetGradAngle { deg } => {
+                s.grad_angle = deg.to_f64()
+                if !s.session.selected.is_empty() {
+                    let _ = s.session.execute("style.set_gradient", "{\"kind\":\"linear\",\"angle\":${vec_geom.fmt_num(s.grad_angle, 0)},\"from\":\"${s.active_fill.to_hex()}\",\"to\":\"${s.active_grad_end.to_hex()}\"}")
+                    s.mark_edited()
+                }
+            }
             .ClearFill => {
                 if s.session.execute("style.set_fill", "{\"color\":\"none\"}").ok { s.mark_edited() }
             }
@@ -1130,6 +1252,92 @@ impl ui.App<Msg> for Model {
                 let op = std.f64.clamp(pct.to_f64() / 100.0, 0.0, 1.0)
                 if s.session.execute("style.set_opacity", "{\"opacity\":$op}").ok { s.mark_edited() }
             }
+            .SetTextContent { value } => {
+                let clean = std.text.replace(value, "\"", "'")
+                if s.session.execute("text.update", "{\"content\":\"$clean\"}").ok { s.mark_edited() }
+            }
+            .SetTextSize { size } => {
+                if s.session.execute("text.update", "{\"font_size\":${size.to_f64()}}").ok { s.mark_edited() }
+            }
+            .SetTextSpacing { spacing } => {
+                if s.session.execute("text.update", "{\"letter_spacing\":${spacing.to_f64()}}").ok { s.mark_edited() }
+            }
+            .ToggleTextBold => {
+                let cur_bold = if s.selected_item() is .Some(it) {
+                    if it.kind is .Text { bold, .. } { bold } else { false }
+                } else { false }
+                if s.session.execute("text.update", "{\"bold\":${!cur_bold}}").ok { s.mark_edited() }
+            }
+            .SetOuterGlowEnabled { enabled } => {
+                if s.session.execute("effect.outer_glow", "{\"enabled\":$enabled}").ok { s.mark_edited() }
+            }
+            .PickGlowColor { event } => {
+                if event is .Choose { value, target, from_key } {
+                    if from_key { cmds.focus(target) }
+                    if s.session.execute("effect.outer_glow", "{\"enabled\":true,\"color\":\"${value.to_hex()}\"}").ok { s.mark_edited() }
+                }
+            }
+            .SetOuterGlowRadius { radius } => {
+                if s.session.execute("effect.outer_glow", "{\"enabled\":true,\"radius\":${radius.to_f64()}}").ok { s.mark_edited() }
+            }
+            .SetOuterGlowOpacity { pct } => {
+                let op = std.f64.clamp(pct.to_f64() / 100.0, 0.0, 1.0)
+                if s.session.execute("effect.outer_glow", "{\"enabled\":true,\"opacity\":$op}").ok { s.mark_edited() }
+            }
+            .SetDropShadowEnabled { enabled } => {
+                if s.session.execute("effect.drop_shadow", "{\"enabled\":$enabled}").ok { s.mark_edited() }
+            }
+            .SetDropShadowRadius { radius } => {
+                if s.session.execute("effect.drop_shadow", "{\"enabled\":true,\"radius\":${radius.to_f64()}}").ok { s.mark_edited() }
+            }
+            .SetDropShadowOpacity { pct } => {
+                let op = std.f64.clamp(pct.to_f64() / 100.0, 0.0, 1.0)
+                if s.session.execute("effect.drop_shadow", "{\"enabled\":true,\"opacity\":$op}").ok { s.mark_edited() }
+            }
+            .SetBlendSteps { steps } => { s.blend_steps = std.num.clamp(steps, 2u64, 24u64) }
+            .ApplyLiveBlend => {
+                let res = s.session.execute("object.blend", "{\"steps\":${s.blend_steps}}")
+                if res.ok { s.mark_edited(); s.push_toast("Live Blend", res.message, .Success) }
+                else { s.push_toast("Live Blend", res.message, .Warning) }
+            }
+            .SetRadialCount { count } => { s.radial_count = std.num.clamp(count, 3u64, 24u64) }
+            .SetRadialRadius { radius } => { s.radial_radius = std.f64.clamp(radius.to_f64(), 20.0, 220.0) }
+            .ApplyRadialRepeat => {
+                let res = s.session.execute("object.repeat_radial", "{\"count\":${s.radial_count},\"radius\":${s.radial_radius}}")
+                if res.ok { s.mark_edited(); s.push_toast("Radial Repeat", res.message, .Success) }
+                else { s.push_toast("Radial Repeat", res.message, .Warning) }
+            }
+            .SetGridDims { rows, cols } => { s.grid_rows = rows; s.grid_cols = cols }
+            .ApplyGridRepeat => {
+                let res = s.session.execute("object.repeat_grid", "{\"rows\":${s.grid_rows},\"cols\":${s.grid_cols},\"spacing_x\":16,\"spacing_y\":16}")
+                if res.ok { s.mark_edited(); s.push_toast("Grid Repeat", res.message, .Success) }
+                else { s.push_toast("Grid Repeat", res.message, .Warning) }
+            }
+            .SetWarpStyle { style } => { s.warp_style = style.clone() }
+            .SetWarpBend { pct } => { s.warp_bend_pct = std.f64.clamp(pct.to_f64(), -100.0, 100.0) }
+            .ApplyEnvelopeWarp => {
+                let bend = s.warp_bend_pct / 100.0
+                let res = s.session.execute("effect.warp", "{\"style\":\"${s.warp_style}\",\"bend\":$bend}")
+                if res.ok { s.mark_edited(); s.push_toast("Envelope Warp", res.message, .Success) }
+                else { s.push_toast("Envelope Warp", res.message, .Warning) }
+            }
+            .SelectArtboard { idx } => {
+                if idx < s.session.doc.artboards.len() {
+                    s.session.doc.active_artboard = idx
+                    s.dirty_canvas = true
+                }
+            }
+            .PickArtboardBg { event } => {
+                if event is .Choose { value, target, from_key } {
+                    if from_key { cmds.focus(target) }
+                    if vec_doc.Color.parse(value.to_hex()) is .Some(c) && !s.session.doc.artboards.is_empty() {
+                        let idx = std.num.min(s.session.doc.active_artboard, s.session.doc.artboards.len() - 1)
+                        s.session.doc.artboards[idx].background = c
+                        s.mark_edited()
+                    }
+                }
+            }
+            .ToggleSmartGuides => { let _ = s.session.execute("view.toggle_smart_guides") }
             .RunCmd { id, params } => {
                 let res = s.session.execute(id, params)
                 if res.ok { s.mark_edited() } else { s.push_toast("Command", res.message, .Warning) }
@@ -1177,6 +1385,8 @@ impl ui.App<Msg> for Model {
             .ConfirmNewDoc => {
                 let doc = match s.new_preset {
                     "neon" => vec_doc.Document.demo_neon_drive()
+                    "ribbons" => vec_doc.Document.demo_ribbons()
+                    "mandala" => vec_doc.Document.demo_mandala()
                     "shapes" => vec_doc.Document.demo_shapes()
                     "poster" => vec_doc.Document.demo_poster()
                     _ => {

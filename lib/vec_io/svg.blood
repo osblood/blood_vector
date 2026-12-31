@@ -121,10 +121,15 @@ pub fn export_svg(doc: vec_doc.Document) -> str {
                     let d_str = item.kind.to_path().to_svg_d(3)
                     body.push_str("    <path$id_attr d=\"$d_str\"$attrs/>\n")
                 }
-                .Text { x, y, content, font_size, font_family, bold, align } => {
+                .Text { x, y, content, font_size, font_family, bold, align, letter_spacing } => {
                     let anchor = match align { .Start => "start", .Center => "middle", .End => "end" }
                     let weight = if bold { " font-weight=\"bold\"" } else { "" }
-                    body.push_str("    <text$id_attr x=\"${fmt_n(x)}\" y=\"${fmt_n(y)}\" font-family=\"${esc_xml(font_family)}\" font-size=\"${fmt_n(font_size)}\"$weight text-anchor=\"$anchor\"$attrs>${esc_xml(content)}</text>\n")
+                    let ls = if std.f64.abs(letter_spacing) > 0.01 { " letter-spacing=\"${fmt_n(letter_spacing)}\"" } else { "" }
+                    body.push_str("    <text$id_attr x=\"${fmt_n(x)}\" y=\"${fmt_n(y)}\" font-family=\"${esc_xml(font_family)}\" font-size=\"${fmt_n(font_size)}\"$weight$ls text-anchor=\"$anchor\"$attrs>${esc_xml(content)}</text>\n")
+                }
+                .Dimension { .. } => {
+                    let d_str = item.kind.to_path().to_svg_d(3)
+                    body.push_str("    <path$id_attr d=\"$d_str\"$attrs/>\n")
                 }
                 .Group { .. } => {}
             }

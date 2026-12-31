@@ -229,18 +229,77 @@ pub fn Document.demo_neon_drive() -> Document {
     }
     let _ = d.add_item("Laser Grid", .Path { path: grid_p }, Style.stroked(Color.rgb(255, 46, 151), 1.6))
 
-    // Layer 3: Title & Glow
+    // Layer 3: Title & Live Outer Glow
     d.active_layer = 3
-    let glow = RadialGrad {
-        cx: 300.0, cy: 132.0, r: 220.0, fx: 300.0, fy: 132.0, user_space: true
-        stops: [
-            GradStop { offset: 0.0, color: Color.rgba(255, 70, 210, 130) }
-            GradStop { offset: 0.65, color: Color.rgba(140, 40, 220, 45) }
-            GradStop { offset: 1.0, color: Color.rgba(140, 40, 220, 0) }
-        ]
-    }
-    let _ = d.add_item("Title Glow", .Ellipse { cx: 300.0, cy: 132.0, rx: 240.0, ry: 68.0 }, Style { fill: .Radial { grad: glow } })
-    let _ = d.add_item("Neon Title", .Text { x: 300.0, y: 148.0, content: "NEON DRIVE", font_size: 62.0, bold: true, align: .Center }, Style.filled(Color.rgb(255, 245, 255)))
-    let _ = d.add_item("Subtitle", .Text { x: 300.0, y: 184.0, content: "VECTOR  BLOOD  PURE", font_size: 15.0, bold: false, align: .Center }, Style.filled(Color.rgb(190, 220, 255)))
+    let title_glow = OuterGlow { enabled: true, color: Color.rgb(244, 63, 180), radius: 14.0, opacity: 0.72 }
+    let _ = d.add_item("Neon Title", .Text { x: 300.0, y: 148.0, content: "NEON DRIVE", font_size: 62.0, bold: true, align: .Center, letter_spacing: 2.0 }, Style { fill: .Solid { color: Color.rgb(255, 245, 255) }, outer_glow: title_glow })
+    let _ = d.add_item("Subtitle", .Text { x: 300.0, y: 184.0, content: "VECTOR  BLOOD  PURE", font_size: 15.0, bold: false, align: .Center, letter_spacing: 1.5 }, Style.filled(Color.rgb(190, 220, 255)))
+    d
+}
+
+/// Live Blends (Ribbons) showcase inspired by VectorCraft's `shot-2-ribbons.png`:
+/// smooth color-blended Bezier ribbons crossing over an obsidian backdrop.
+pub fn Document.demo_ribbons() -> Document {
+    let d = Document.new("live-ribbons.bvec", 720.0, 480.0)
+    d.artboards[0].background = Color.rgb(14, 15, 24)
+    d.layers = [
+        Layer { id: 1, name: "Warm Ribbon Blend", color_hex: "#f59e0b" }
+        Layer { id: 2, name: "Cool Ribbon Blend", color_hex: "#14b8a6" }
+    ]
+    d.active_layer = 1
+    let a1 = d.add_item("Warm Spine A", .Path { path: vec_geom.Path.parse_svg_d("M40 360 C180 120 340 420 680 110") }, Style {
+        fill: .None
+        stroke: .Some(Stroke { paint: .Solid { color: Color.rgb(250, 204, 21) }, width: 5.0, cap: .Round, join: .Round })
+    })
+    let b1 = d.add_item("Warm Spine B", .Path { path: vec_geom.Path.parse_svg_d("M40 415 C220 190 390 465 680 185") }, Style {
+        fill: .None
+        stroke: .Some(Stroke { paint: .Solid { color: Color.rgb(236, 72, 153) }, width: 5.0, cap: .Round, join: .Round })
+    })
+    let _ = d.create_live_blend(a1, b1, 18)
+
+    d.active_layer = 2
+    let a2 = d.add_item("Cool Spine A", .Path { path: vec_geom.Path.parse_svg_d("M40 120 C240 290 440 70 680 330") }, Style {
+        fill: .None
+        stroke: .Some(Stroke { paint: .Solid { color: Color.rgb(20, 184, 166) }, width: 5.0, cap: .Round, join: .Round })
+    })
+    let b2 = d.add_item("Cool Spine B", .Path { path: vec_geom.Path.parse_svg_d("M40 180 C260 355 470 135 680 395") }, Style {
+        fill: .None
+        stroke: .Some(Stroke { paint: .Solid { color: Color.rgb(139, 92, 246) }, width: 5.0, cap: .Round, join: .Round })
+    })
+    let _ = d.create_live_blend(a2, b2, 18)
+    d
+}
+
+/// Radial Repeat Mandala showcase inspired by VectorCraft's `art-repeat.png`, with Dimension annotation.
+pub fn Document.demo_mandala() -> Document {
+    let d = Document.new("radial-mandala.bvec", 600.0, 600.0)
+    d.artboards[0].background = Color.rgb(18, 22, 34)
+    d.layers = [
+        Layer { id: 1, name: "Outer Petals", color_hex: "#14b8a6" }
+        Layer { id: 2, name: "Inner Ring & Core", color_hex: "#f59e0b" }
+    ]
+    d.active_layer = 1
+    let petal = d.add_item("Teal Petal", .Ellipse { cx: 300.0, cy: 300.0, rx: 22.0, ry: 58.0 }, Style {
+        fill: .Solid { color: Color.rgb(20, 184, 166) }
+        stroke: .Some(Stroke.solid(Color.rgb(153, 246, 228), 1.5))
+        opacity: 0.9
+    })
+    let _ = d.create_radial_repeat(petal, 12, 140.0)
+    let _ = d.remove_item(petal)
+
+    d.active_layer = 2
+    let dot = d.add_item("Gold Bead", .Ellipse { cx: 300.0, cy: 300.0, rx: 8.0, ry: 8.0 }, Style.filled(Color.rgb(251, 191, 36)))
+    let _ = d.create_radial_repeat(dot, 24, 215.0)
+    let _ = d.remove_item(dot)
+
+    let _ = d.add_item("Coral Star", .Star { cx: 300.0, cy: 300.0, outer_r: 72.0, inner_r: 34.0, points: 8 }, Style {
+        fill: .Solid { color: Color.rgb(244, 114, 100) }
+        stroke: .Some(Stroke.solid(Color.rgb(255, 237, 213), 2.0))
+        outer_glow: OuterGlow { enabled: true, color: Color.rgb(251, 146, 60), radius: 12.0, opacity: 0.55 }
+    })
+    let _ = d.add_item("Center Sun", .Ellipse { cx: 300.0, cy: 300.0, rx: 26.0, ry: 26.0 }, Style.filled(Color.rgb(254, 240, 138)))
+    let _ = d.add_item("Radius Dim", .Dimension { x1: 300.0, y1: 300.0, x2: 440.0, y2: 300.0, offset: -54.0, dim_kind: "radius", unit: "px", precision: 0 }, Style {
+        stroke: .Some(Stroke.solid(Color.rgb(148, 163, 184), 1.5))
+    })
     d
 }

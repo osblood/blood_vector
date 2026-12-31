@@ -81,3 +81,73 @@ test "extended vector operations: flip, distribute, group, gradient, stroke styl
     assert s.execute("object.ungroup").ok
     assert s.selected.len() == 2
 }
+
+test "signature VectorCraft features: glow, shadow, clip mask, live blend, repeat, warp, dimension, typography, artboards" {
+    let s = Session.empty()
+    let _ = s.execute("draw.rect", "{\"x\":40,\"y\":40,\"w\":120,\"h\":80,\"fill\":\"#ff5e62\"}")
+    let id1 = s.selected[0]
+    let _ = s.execute("draw.ellipse", "{\"cx\":140,\"cy\":120,\"rx\":60,\"ry\":60,\"fill\":\"#3b82f6\"}")
+    let id2 = s.selected[0]
+
+    // Outer Glow & Drop Shadow
+    s.selected = [id1]
+    assert s.execute("effect.outer_glow", "{\"enabled\":true,\"color\":\"#ff44aa\",\"radius\":14,\"opacity\":0.7}").ok
+    assert s.execute("effect.drop_shadow", "{\"enabled\":true,\"dx\":6,\"dy\":8,\"radius\":10,\"opacity\":0.5}").ok
+    if s.doc.find_item_idx(id1) is .Some(i1) {
+        assert s.doc.items[i1].style.outer_glow.enabled
+        assert s.doc.items[i1].style.drop_shadow.enabled
+    } else { assert false }
+
+    // Make & Release Clipping Mask
+    s.selected = [id1, id2]
+    assert s.execute("object.make_clip_mask").ok
+    if s.doc.find_item_idx(id1) is .Some(i1) {
+        assert s.doc.items[i1].clip_mask_id == .Some(id2)
+    } else { assert false }
+    assert s.execute("object.release_clip_mask").ok
+    if s.doc.find_item_idx(id1) is .Some(i1) {
+        assert s.doc.items[i1].clip_mask_id is .None
+    } else { assert false }
+
+    // Live Blend (5 steps)
+    let before_blend = s.doc.items.len()
+    s.selected = [id1, id2]
+    assert s.execute("object.blend", "{\"steps\":5}").ok
+    assert s.doc.items.len() == before_blend + 5
+
+    // Radial Repeat & Grid Repeat
+    s.selected = [id1]
+    let before_rad = s.doc.items.len()
+    assert s.execute("object.repeat_radial", "{\"count\":6,\"radius\":80}").ok
+    assert s.doc.items.len() == before_rad + 6
+
+    s.selected = [id1]
+    let before_grid = s.doc.items.len()
+    assert s.execute("object.repeat_grid", "{\"rows\":2,\"cols\":3,\"spacing_x\":12,\"spacing_y\":12}").ok
+    assert s.doc.items.len() == before_grid + 5
+
+    // Envelope Warp (Arc, Flag, Bulge, Rise)
+    s.selected = [id2]
+    assert s.execute("effect.warp", "{\"style\":\"flag\",\"bend\":0.4}").ok
+
+    // Dimension tool + unit/precision update
+    assert s.execute("draw.dimension", "{\"x1\":50,\"y1\":200,\"x2\":250,\"y2\":200,\"unit\":\"mm\",\"precision\":2}").ok
+    assert s.execute("dimension.update", "{\"unit\":\"in\",\"precision\":2,\"kind\":\"radius\"}").ok
+
+    // Typography Character controls
+    assert s.execute("draw.text", "{\"x\":100,\"y\":100,\"content\":\"HELLO\",\"font_size\":32}").ok
+    assert s.execute("text.update", "{\"content\":\"WORLD\",\"font_size\":48,\"letter_spacing\":4,\"bold\":true}").ok
+
+    // Multi-Artboard add / duplicate / delete
+    assert s.doc.artboards.len() == 1
+    assert s.execute("artboard.add", "{\"name\":\"Poster 2\",\"width\":600,\"height\":800}").ok
+    assert s.doc.artboards.len() == 2
+    assert s.execute("artboard.duplicate").ok
+    assert s.doc.artboards.len() == 3
+    assert s.execute("artboard.delete").ok
+    assert s.doc.artboards.len() == 2
+
+    // Showcase demos
+    assert s.execute("doc.demo_ribbons").ok && s.doc.items.len() >= 36
+    assert s.execute("doc.demo_mandala").ok && s.doc.items.len() >= 36
+}

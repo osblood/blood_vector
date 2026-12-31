@@ -82,10 +82,10 @@ priv fn draw_context_bar(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
     poraui.toolbar(mut v, "ctx_toolbar", "Selection actions", t) { mut v =>
         poraui.color_swatch(mut v, "ctx_fill_swatch", fill_picker, 20.0, t)
         poraui.button(mut v, "ctx_offset", "Offset", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Expand), disabled }, .OffsetSelected)
-        poraui.button(mut v, "ctx_simplify", "Simplify", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.WandSparkles), disabled }, .RunCmd { id: "path.simplify", params: "{\"eps\":2.0}" })
+        poraui.button(mut v, "ctx_outline", "Outline", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Scissors), disabled }, .RunCmd { id: "path.outline_stroke", params: "{}" })
         poraui.button(mut v, "ctx_dup", "Duplicate", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Copy), disabled }, .DuplicateSelected)
+        poraui.button(mut v, "ctx_clip", "Clip", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Crop), disabled: s.session.selected.len() < 2 }, .RunCmd { id: "object.make_clip_mask", params: "{}" })
         poraui.button(mut v, "ctx_flip", "Flip", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ArrowLeftRight), icon_only: true, disabled }, .RunCmd { id: "transform.flip_h", params: "{}" })
-        poraui.button(mut v, "ctx_front", "Bring Front", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ArrowUpToLine), icon_only: true, disabled }, .RunCmd { id: "arrange.bring_front", params: "{}" })
         poraui.separator(mut v, "ctx_sep", .Vertical, t)
         poraui.button(mut v, "ctx_del", "Delete", t, poraui.Button { variant: .DangerSoft, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true, disabled }, .DeleteSelected)
     }
@@ -217,6 +217,15 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
                             }
                         }
                     }
+                }
+
+                // Smart Guides center alignment indicator while dragging selected objects
+                if s.session.smart_guides && s.drag is .MoveSelected { moved: true, .. } {
+                    let sg_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(244, 63, 180, 0.8) }
+                    let mid_x = m.ox + m.draw_w * 0.5
+                    let mid_y = m.oy + m.draw_h * 0.5
+                    g.line(ui.canvas.Pt.new(mid_x, m.oy), ui.canvas.Pt.new(mid_x, m.oy + m.draw_h), sg_st)
+                    g.line(ui.canvas.Pt.new(m.ox, mid_y), ui.canvas.Pt.new(m.ox + m.draw_w, mid_y), sg_st)
                 }
 
                 // Live drag shape preview

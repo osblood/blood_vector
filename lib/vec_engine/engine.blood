@@ -13,6 +13,7 @@ pub enum Tool {
     Star
     Line
     Text
+    Dimension
     Eyedropper
     Hand
     Zoom
@@ -30,6 +31,7 @@ pub fn Tool.label(t: Tool) -> str {
         .Star => "Star"
         .Line => "Line"
         .Text => "Text"
+        .Dimension => "Dimension"
         .Eyedropper => "Eyedropper"
         .Hand => "Hand"
         .Zoom => "Zoom"
@@ -48,6 +50,7 @@ pub fn Tool.shortcut(t: Tool) -> str {
         .Star => "S"
         .Line => "\\"
         .Text => "T"
+        .Dimension => "D"
         .Eyedropper => "I"
         .Hand => "H"
         .Zoom => "Z"
@@ -100,6 +103,7 @@ pub struct Session {
     pub pan_y: f64 = 0.0
     pub show_grid: bool = true
     pub snap_to_grid: bool = false
+    pub smart_guides: bool = true
     pub grid_size: f64 = 20.0
     pub status_msg: str = "Ready"
 }
@@ -142,6 +146,8 @@ pub fn list_commands() -> Vec<CommandSpec> {
     [
         CommandSpec { id: "doc.new", label: "New Document", category: "Document", shortcut: "Ctrl+N", description: "Create a blank document with one artboard", params_doc: "{title?, width?, height?, background?}" }
         CommandSpec { id: "doc.demo_neon", label: "Load Neon Drive", category: "Document", shortcut: "", description: "Load the Neon Drive synthwave poster showcase", params_doc: "{}" }
+        CommandSpec { id: "doc.demo_ribbons", label: "Load Live Blends (Ribbons)", category: "Document", shortcut: "", description: "Load the Live Blends smooth ribbons showcase", params_doc: "{}" }
+        CommandSpec { id: "doc.demo_mandala", label: "Load Radial Mandala", category: "Document", shortcut: "", description: "Load the Radial Repeat Mandala showcase", params_doc: "{}" }
         CommandSpec { id: "doc.demo_poster", label: "Load Dusk Poster", category: "Document", shortcut: "", description: "Load the multi-layer Dusk Poster showcase", params_doc: "{}" }
         CommandSpec { id: "doc.demo_shapes", label: "Load Shapes Showcase", category: "Document", shortcut: "", description: "Load the Pathfinder & Shapes showcase", params_doc: "{}" }
         CommandSpec { id: "doc.info", label: "Document Info", category: "Document", shortcut: "", description: "Return document dimensions, layer count, and item count", params_doc: "{}" }
@@ -154,6 +160,21 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "draw.line", label: "Add Line", category: "Draw", shortcut: "\\", description: "Add a stroked line segment", params_doc: "{name?, x1, y1, x2, y2, stroke?, stroke_width?}" }
         CommandSpec { id: "draw.path", label: "Add SVG Path", category: "Draw", shortcut: "P", description: "Add a Bezier path from an SVG d string", params_doc: "{name?, d, fill?, stroke?, stroke_width?}" }
         CommandSpec { id: "draw.text", label: "Add Text", category: "Draw", shortcut: "T", description: "Add a vector text item", params_doc: "{name?, x, y, content, font_size?, bold?, fill?}" }
+        CommandSpec { id: "draw.dimension", label: "Add Dimension", category: "Draw", shortcut: "D", description: "Add a linear, radius, or angle dimension annotation", params_doc: "{x1, y1, x2, y2, offset?, kind?, unit?, precision?}" }
+        CommandSpec { id: "text.update", label: "Update Text Style", category: "Type", shortcut: "", description: "Update content, font size, letter spacing, or bold on selected text", params_doc: "{content?, font_size?, letter_spacing?, bold?}" }
+        CommandSpec { id: "dimension.update", label: "Update Dimension Style", category: "Draw", shortcut: "", description: "Update unit (px|mm|in), precision (0..3), or kind (linear|radius|angle) on selected dimension", params_doc: "{unit?, precision?, kind?}" }
+        CommandSpec { id: "effect.outer_glow", label: "Outer Glow Effect", category: "Effects", shortcut: "", description: "Configure live Outer Glow (enabled, color, radius, opacity)", params_doc: "{enabled, color?, radius?, opacity?}" }
+        CommandSpec { id: "effect.drop_shadow", label: "Drop Shadow Effect", category: "Effects", shortcut: "", description: "Configure live Drop Shadow (enabled, dx, dy, radius, opacity)", params_doc: "{enabled, dx?, dy?, radius?, opacity?}" }
+        CommandSpec { id: "effect.warp", label: "Envelope Distort / Warp", category: "Effects", shortcut: "", description: "Warp selected shape geometry (arc|flag|bulge|rise, bend)", params_doc: "{style, bend?}" }
+        CommandSpec { id: "object.make_clip_mask", label: "Make Clipping Mask", category: "Object", shortcut: "Ctrl+7", description: "Clip selected shapes to the topmost selected shape", params_doc: "{}" }
+        CommandSpec { id: "object.release_clip_mask", label: "Release Clipping Mask", category: "Object", shortcut: "Ctrl+Alt+7", description: "Release clipping masks on selected shapes", params_doc: "{}" }
+        CommandSpec { id: "object.blend", label: "Create Live Blend", category: "Object", shortcut: "Ctrl+Alt+B", description: "Interpolate N smooth blended steps between 2 selected shapes", params_doc: "{steps?}" }
+        CommandSpec { id: "object.repeat_radial", label: "Radial Repeat", category: "Object", shortcut: "", description: "Repeat selected shape radially around a ring (mandala)", params_doc: "{count?, radius?}" }
+        CommandSpec { id: "object.repeat_grid", label: "Grid Repeat", category: "Object", shortcut: "", description: "Tile selected shape in a rows x cols grid", params_doc: "{rows?, cols?, spacing_x?, spacing_y?}" }
+        CommandSpec { id: "artboard.add", label: "Add Artboard", category: "Artboards", shortcut: "", description: "Append a new artboard to the document", params_doc: "{name?, width?, height?}" }
+        CommandSpec { id: "artboard.duplicate", label: "Duplicate Artboard", category: "Artboards", shortcut: "", description: "Duplicate the active artboard", params_doc: "{}" }
+        CommandSpec { id: "artboard.delete", label: "Delete Artboard", category: "Artboards", shortcut: "", description: "Remove the active artboard if more than one exists", params_doc: "{}" }
+        CommandSpec { id: "view.toggle_smart_guides", label: "Toggle Smart Guides", category: "View", shortcut: "Ctrl+U", description: "Show or hide smart alignment guides while dragging", params_doc: "{}" }
         CommandSpec { id: "select.item", label: "Select Item", category: "Selection", shortcut: "", description: "Select an item by numeric id", params_doc: "{id, add?}" }
         CommandSpec { id: "select.all", label: "Select All", category: "Selection", shortcut: "Ctrl+A", description: "Select all visible, unlocked items", params_doc: "{}" }
         CommandSpec { id: "select.none", label: "Clear Selection", category: "Selection", shortcut: "Escape", description: "Deselect all items", params_doc: "{}" }
@@ -278,6 +299,20 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             s.doc = vec_doc.Document.demo_neon_drive()
             s.selected = []
             s.status_msg = "Loaded Neon Drive (${s.doc.items.len()} objects)"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.demo_ribbons" => {
+            s.record_undo("Load Live Blends", record_history)
+            s.doc = vec_doc.Document.demo_ribbons()
+            s.selected = []
+            s.status_msg = "Loaded Live Blends (${s.doc.items.len()} objects)"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.demo_mandala" => {
+            s.record_undo("Load Radial Mandala", record_history)
+            s.doc = vec_doc.Document.demo_mandala()
+            s.selected = []
+            s.status_msg = "Loaded Radial Mandala (${s.doc.items.len()} objects)"
             CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
         }
         "doc.demo_poster" => {
@@ -411,6 +446,205 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             s.selected = [id]
             s.status_msg = "Added Text #$id"
             CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.dimension" => {
+            s.record_undo("Add Dimension", record_history)
+            let x1 = param_f64(params_json, "x1", 120.0)
+            let y1 = param_f64(params_json, "y1", 220.0)
+            let x2 = param_f64(params_json, "x2", 340.0)
+            let y2 = param_f64(params_json, "y2", 220.0)
+            let offset = param_f64(params_json, "offset", -28.0)
+            let dim_kind = param_str(params_json, "kind", "linear")
+            let unit = param_str(params_json, "unit", "px")
+            let precision = std.num.min(3u64, param_u64(params_json, "precision", 1))
+            let name = param_str(params_json, "name", "Dimension ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "none", "#38bdf8", 1.5)
+            let id = s.doc.add_item(name, .Dimension { x1, y1, x2, y2, offset, dim_kind, unit, precision }, style)
+            s.selected = [id]
+            s.status_msg = "Added Dimension #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "text.update" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select a text item first") }
+            s.record_undo("Edit Text", record_history)
+            let has_content = params_json.contains("\"content\"")
+            let has_size = params_json.contains("\"font_size\"")
+            let has_spacing = params_json.contains("\"letter_spacing\"")
+            let has_bold = params_json.contains("\"bold\"")
+            let updated: u64 = 0
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let cur_kind = s.doc.items[i].kind.clone()
+                    if cur_kind is .Text { x, y, content, font_size, font_family, bold, align, letter_spacing } {
+                        let nc = if has_content { param_str(params_json, "content", content) } else { content.clone() }
+                        let ns = if has_size { std.f64.clamp(param_f64(params_json, "font_size", font_size), 8.0, 240.0) } else { font_size }
+                        let nl = if has_spacing { std.f64.clamp(param_f64(params_json, "letter_spacing", letter_spacing), -8.0, 40.0) } else { letter_spacing }
+                        let nb = if has_bold { param_bool(params_json, "bold", bold) } else { bold }
+                        s.doc.items[i].kind = .Text { x, y, content: nc, font_size: ns, font_family: font_family.clone(), bold: nb, align, letter_spacing: nl }
+                        updated += 1
+                    }
+                }
+            }
+            if updated == 0 { return CommandResult.failure("Selected item is not text") }
+            s.status_msg = "Updated text style"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "dimension.update" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select a dimension item first") }
+            s.record_undo("Edit Dimension", record_history)
+            let has_unit = params_json.contains("\"unit\"")
+            let has_prec = params_json.contains("\"precision\"")
+            let has_kind = params_json.contains("\"kind\"")
+            let updated: u64 = 0
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let cur_kind = s.doc.items[i].kind.clone()
+                    if cur_kind is .Dimension { x1, y1, x2, y2, offset, dim_kind, unit, precision } {
+                        let nu = if has_unit { param_str(params_json, "unit", unit) } else { unit.clone() }
+                        let np = if has_prec { std.num.min(3u64, param_u64(params_json, "precision", precision)) } else { precision }
+                        let nk = if has_kind { param_str(params_json, "kind", dim_kind) } else { dim_kind.clone() }
+                        s.doc.items[i].kind = .Dimension { x1, y1, x2, y2, offset, dim_kind: nk, unit: nu, precision: np }
+                        updated += 1
+                    }
+                }
+            }
+            if updated == 0 { return CommandResult.failure("Selected item is not a dimension") }
+            s.status_msg = "Updated dimension style"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "effect.outer_glow" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item for Outer Glow") }
+            s.record_undo("Outer Glow", record_history)
+            let has_en = params_json.contains("\"enabled\"")
+            let has_col = params_json.contains("\"color\"")
+            let has_rad = params_json.contains("\"radius\"")
+            let has_op = params_json.contains("\"opacity\"")
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let g = s.doc.items[i].style.outer_glow
+                    if has_en { g.enabled = param_bool(params_json, "enabled", g.enabled) }
+                    if has_col {
+                        if vec_doc.Color.parse(param_str(params_json, "color", "")) is .Some(c) { g.color = c }
+                    }
+                    if has_rad { g.radius = std.f64.clamp(param_f64(params_json, "radius", g.radius), 0.0, 48.0) }
+                    if has_op { g.opacity = std.f64.clamp(param_f64(params_json, "opacity", g.opacity), 0.0, 1.0) }
+                    s.doc.items[i].style.outer_glow = g
+                }
+            }
+            s.status_msg = "Updated Outer Glow"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "effect.drop_shadow" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item for Drop Shadow") }
+            s.record_undo("Drop Shadow", record_history)
+            let has_en = params_json.contains("\"enabled\"")
+            let has_dx = params_json.contains("\"dx\"")
+            let has_dy = params_json.contains("\"dy\"")
+            let has_rad = params_json.contains("\"radius\"")
+            let has_op = params_json.contains("\"opacity\"")
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let sh = s.doc.items[i].style.drop_shadow
+                    if has_en { sh.enabled = param_bool(params_json, "enabled", sh.enabled) }
+                    if has_dx { sh.dx = std.f64.clamp(param_f64(params_json, "dx", sh.dx), -64.0, 64.0) }
+                    if has_dy { sh.dy = std.f64.clamp(param_f64(params_json, "dy", sh.dy), -64.0, 64.0) }
+                    if has_rad { sh.radius = std.f64.clamp(param_f64(params_json, "radius", sh.radius), 0.0, 48.0) }
+                    if has_op { sh.opacity = std.f64.clamp(param_f64(params_json, "opacity", sh.opacity), 0.0, 1.0) }
+                    s.doc.items[i].style.drop_shadow = sh
+                }
+            }
+            s.status_msg = "Updated Drop Shadow"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "effect.warp" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item to warp") }
+            let style = param_str(params_json, "style", "arc")
+            let bend = param_f64(params_json, "bend", 0.35)
+            s.record_undo("Envelope Warp ($style)", record_history)
+            let count: u64 = 0
+            for id in s.selected { if s.doc.envelope_warp(id, style, bend) { count += 1 } }
+            s.status_msg = "Applied $style warp to $count item(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "object.make_clip_mask" => {
+            if s.selected.len() < 2 { return CommandResult.failure("Select at least 2 items (top shape becomes mask)") }
+            s.record_undo("Make Clipping Mask", record_history)
+            if !s.doc.make_clipping_mask(s.selected.view_of()) {
+                return CommandResult.failure("Could not create clipping mask")
+            }
+            s.status_msg = "Created Clipping Mask"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "object.release_clip_mask" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select a clipped item or mask") }
+            s.record_undo("Release Clipping Mask", record_history)
+            let n = s.doc.release_clipping_mask(s.selected.view_of())
+            if n == 0 { return CommandResult.failure("No clipping mask on selection") }
+            s.status_msg = "Released clipping mask on $n item(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "object.blend" => {
+            if s.selected.len() < 2 { return CommandResult.failure("Live Blend requires 2 selected shapes") }
+            let steps = param_u64(params_json, "steps", 12)
+            s.record_undo("Live Blend ($steps steps)", record_history)
+            let created = s.doc.create_live_blend(s.selected[0], s.selected[1], steps)
+            if created.is_empty() { return CommandResult.failure("Could not interpolate selected shapes") }
+            s.status_msg = "Created Live Blend (${created.len()} steps)"
+            CommandResult.success(s.status_msg.clone(), "{\"created\":${created.len()}}")
+        }
+        "object.repeat_radial" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item for Radial Repeat") }
+            let count = param_u64(params_json, "count", 8)
+            let radius = param_f64(params_json, "radius", 90.0)
+            s.record_undo("Radial Repeat ($count)", record_history)
+            let created = s.doc.create_radial_repeat(s.selected[0], count, radius)
+            if created.is_empty() { return CommandResult.failure("Could not create radial repeat") }
+            s.selected = created
+            s.status_msg = "Created Radial Repeat (${s.selected.len()} instances)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "object.repeat_grid" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item for Grid Repeat") }
+            let rows = param_u64(params_json, "rows", 2)
+            let cols = param_u64(params_json, "cols", 3)
+            let sx = param_f64(params_json, "spacing_x", 20.0)
+            let sy = param_f64(params_json, "spacing_y", 20.0)
+            s.record_undo("Grid Repeat (${rows}x${cols})", record_history)
+            let created = s.doc.create_grid_repeat(s.selected[0], rows, cols, sx, sy)
+            if created.is_empty() { return CommandResult.failure("Grid Repeat requires rows*cols >= 2") }
+            s.status_msg = "Created Grid Repeat (+${created.len()} copies)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "artboard.add" => {
+            s.record_undo("Add Artboard", record_history)
+            let ab = s.doc.primary_artboard()
+            let w = std.f64.max(64.0, param_f64(params_json, "width", ab.width))
+            let h = std.f64.max(64.0, param_f64(params_json, "height", ab.height))
+            let name = param_str(params_json, "name", "Artboard ${s.doc.artboards.len() + 1}")
+            let _ = s.doc.add_artboard(name.clone(), ab.x + ab.width + 40.0, ab.y, w, h)
+            s.doc.active_artboard = s.doc.artboards.len() - 1
+            s.status_msg = "Added $name"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "artboard.duplicate" => {
+            s.record_undo("Duplicate Artboard", record_history)
+            if s.doc.duplicate_artboard(s.doc.active_artboard) is .Some(_) {
+                s.status_msg = "Duplicated artboard (${s.doc.artboards.len()} total)"
+                return CommandResult.success(s.status_msg.clone())
+            }
+            CommandResult.failure("Cannot duplicate artboard")
+        }
+        "artboard.delete" => {
+            if s.doc.artboards.len() <= 1 { return CommandResult.failure("Cannot delete the only artboard") }
+            s.record_undo("Delete Artboard", record_history)
+            let _ = s.doc.remove_artboard(s.doc.active_artboard)
+            s.status_msg = "Deleted artboard (${s.doc.artboards.len()} remaining)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.toggle_smart_guides" => {
+            s.smart_guides = !s.smart_guides
+            s.status_msg = if s.smart_guides { "Smart Guides enabled" } else { "Smart Guides hidden" }
+            CommandResult.success(s.status_msg.clone())
         }
         "select.item" => {
             let id = param_u64(params_json, "id", 0)
@@ -551,22 +785,26 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
         "style.set_gradient" => {
             if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
             let kind = param_str(params_json, "kind", "linear")
+            let angle = param_f64(params_json, "angle", 45.0)
             let c1 = vec_doc.Color.parse(param_str(params_json, "from", "#ff5e62")) ?? vec_doc.Color.rgb(255, 94, 98)
             let c2 = vec_doc.Color.parse(param_str(params_json, "to", "#3b82f6")) ?? vec_doc.Color.rgb(59, 130, 246)
             let stops: Vec<vec_doc.GradStop> = [
                 vec_doc.GradStop { offset: 0.0, color: c1 }
                 vec_doc.GradStop { offset: 1.0, color: c2 }
             ]
+            let rad = angle * std.f64.PI / 180.0
+            let dx = std.f64.cos(rad) * 0.5
+            let dy = std.f64.sin(rad) * 0.5
             let paint = if kind == "radial" {
                 vec_doc.Paint.Radial { grad: vec_doc.RadialGrad { cx: 0.5, cy: 0.5, r: 0.65, fx: 0.4, fy: 0.4, stops } }
             } else {
-                vec_doc.Paint.Linear { grad: vec_doc.LinearGrad { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0, stops } }
+                vec_doc.Paint.Linear { grad: vec_doc.LinearGrad { x1: 0.5 - dx, y1: 0.5 - dy, x2: 0.5 + dx, y2: 0.5 + dy, stops } }
             }
             s.record_undo("Set Gradient", record_history)
             for id in s.selected {
                 if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.fill = paint.clone() }
             }
-            s.status_msg = "Applied $kind gradient fill"
+            s.status_msg = "Applied $kind gradient (${vec_geom.fmt_num(angle, 0)} deg)"
             CommandResult.success(s.status_msg.clone())
         }
         "style.set_stroke" => {

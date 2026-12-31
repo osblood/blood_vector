@@ -153,7 +153,7 @@ priv fn sort_crossings(mut xs: Vec<(f64, i32)>) {
     }
 }
 
-/// Rasterize closed screen-space polylines into `canvas` with 4x vertical subpixel anti-aliasing.
+/// Rasterize closed screen-space polylines into `canvas` with 4x vertical subpixel AA and optional clipping polylines.
 priv fn rasterize_polylines(
     mut canvas: Canvas,
     screen_polys: [vec_geom.Polyline],
@@ -167,6 +167,7 @@ priv fn rasterize_polylines(
     inv_scale_x: f64,
     inv_scale_y: f64,
     antialias: bool,
+    clip_polys: Option<Vec<vec_geom.Polyline>> = .None,
 ) {
     if paint is .None || opacity <= 1.0e-5 { return }
     let edges = collect_edges(screen_polys)
@@ -228,10 +229,77 @@ priv fn rasterize_polylines(
             let cval = cov[k]
             if cval <= 1.0e-5 { continue }
             let px = x0 + k
+            if clip_polys is .Some(cp) {
+                let spt = vec_geom.Pt.new(px.to_f64() + 0.5, py.to_f64() + 0.5)
+                if vec_geom.winding_number(cp.view_of(), spt) == 0 { continue }
+            }
             let doc_x = ab_x + (px.to_f64() + 0.5) * inv_scale_x
             let col = eval_paint(paint, vec_geom.Pt.new(doc_x, doc_y), bbox_doc)
             composite_pixel(mut canvas, px, py, col, std.f64.min(1.0, cval) * opacity, mode)
         }
+    }
+}
+
+/// Format a Dimension annotation value in `px`, `mm` (96 DPI), or `in` (96 DPI).
+priv fn format_dimension_label(dist_px: f64, dim_kind: str, unit: str, precision: u64) -> str {
+    if dim_kind == "angle" {
+        return "${vec_geom.fmt_num(dist_px, precision)} DEG"
+    }
+    let val = match unit {
+        "mm" => dist_px * 25.4 / 96.0
+        "in" => dist_px / 96.0
+        _ => dist_px
+    }
+    let prefix = if dim_kind == "radius" { "R " } else { "" }
+    "$prefix${vec_geom.fmt_num(val, precision)} $unit"
+}
+
+/// Render a soft multi-ring Outer Glow halo around `screen_path`.
+priv fn render_outer_glow(
+    mut canvas: Canvas,
+    screen_path: vec_geom.Path,
+    glow: vec_doc.OuterGlow,
+    eff_op: f64,
+    avg_scale: f64,
+    bbox_doc: vec_geom.Rect,
+    ab_x: f64,
+    ab_y: f64,
+    inv_sx: f64,
+    inv_sy: f64,
+    clip_polys: Option<Vec<vec_geom.Polyline>>,
+) {
+    if !glow.enabled || glow.radius <= 0.2 || glow.opacity <= 0.01 { return }
+    let rings: [(f64, f64); 3] = [(1.0, 0.22), (0.62, 0.36), (0.32, 0.52)]
+    for (scale_r, weight) in rings {
+        let w = std.f64.max(1.5, glow.radius * scale_r * avg_scale * 2.0)
+        let st = vec_doc.Stroke { paint: .Solid { color: glow.color }, width: w, cap: .Round, join: .Round }
+        let polys = stroke_to_polylines(screen_path, st, 0.5)
+        rasterize_polylines(mut canvas, polys.view_of(), .Solid { color: glow.color }, .NonZero, eff_op * glow.opacity * weight, .Screen, bbox_doc, ab_x, ab_y, inv_sx, inv_sy, false, clip_polys.clone())
+    }
+}
+
+/// Render a soft Drop Shadow behind `screen_path`.
+priv fn render_drop_shadow(
+    mut canvas: Canvas,
+    screen_path: vec_geom.Path,
+    shadow: vec_doc.DropShadow,
+    eff_op: f64,
+    avg_scale: f64,
+    bbox_doc: vec_geom.Rect,
+    ab_x: f64,
+    ab_y: f64,
+    inv_sx: f64,
+    inv_sy: f64,
+    clip_polys: Option<Vec<vec_geom.Polyline>>,
+) {
+    if !shadow.enabled || shadow.opacity <= 0.01 { return }
+    let shifted = screen_path.transform(vec_geom.Affine.translate(shadow.dx * avg_scale, shadow.dy * avg_scale))
+    let base_polys = shifted.flatten(0.45)
+    rasterize_polylines(mut canvas, base_polys.view_of(), .Solid { color: shadow.color }, .NonZero, eff_op * shadow.opacity * 0.65, .Normal, bbox_doc, ab_x, ab_y, inv_sx, inv_sy, false, clip_polys.clone())
+    if shadow.radius > 0.5 {
+        let st = vec_doc.Stroke { paint: .Solid { color: shadow.color }, width: shadow.radius * avg_scale * 1.4, cap: .Round, join: .Round }
+        let halo = stroke_to_polylines(shifted, st, 0.55)
+        rasterize_polylines(mut canvas, halo.view_of(), .Solid { color: shadow.color }, .NonZero, eff_op * shadow.opacity * 0.30, .Normal, bbox_doc, ab_x, ab_y, inv_sx, inv_sy, false, clip_polys)
     }
 }
 
@@ -269,13 +337,66 @@ pub fn render_document(doc: vec_doc.Document, opts: RenderOptions = RenderOption
         let layer_op = doc.layer_opacity(item.layer_id)
         let eff_op = std.f64.clamp(item.style.opacity * layer_op, 0.0, 1.0)
         if eff_op <= 1.0e-5 { continue }
-        if item.kind is .Text { x, y, content, font_size, bold, align, .. } {
-            let text_path = text_to_path(x, y, content, font_size, align).transform(item.transform)
+
+        let clip_polys: Option<Vec<vec_geom.Polyline>> = if item.clip_mask_id is .Some(mid) {
+            if doc.find_item_idx(mid) is .Some(mi) {
+                .Some(doc.items[mi].world_path().transform(doc_to_px).flatten(0.4))
+            } else { .None }
+        } else { .None }
+
+        if item.kind is .Text { x, y, content, font_size, bold, align, letter_spacing, .. } {
+            let text_path = text_to_path(x, y, content, font_size, align, letter_spacing).transform(item.transform)
             let screen_text = text_path.transform(doc_to_px)
+            let tb = text_path.bounds()
+            render_drop_shadow(mut canvas, screen_text, item.style.drop_shadow, eff_op, avg_scale, tb, ab.x, ab.y, inv_sx, inv_sy, clip_polys.clone())
+            render_outer_glow(mut canvas, screen_text, item.style.outer_glow, eff_op, avg_scale, tb, ab.x, ab.y, inv_sx, inv_sy, clip_polys.clone())
             let sw = std.f64.max(1.2, font_size * (if bold { 0.11 } else { 0.075 }) * avg_scale)
             let st = vec_doc.Stroke { paint: item.style.fill.clone(), width: sw, cap: .Round, join: .Round }
             let polys = stroke_to_polylines(screen_text, st, 0.35)
-            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, .NonZero, eff_op, item.style.blend, text_path.bounds(), ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, .NonZero, eff_op, item.style.blend, tb, ab.x, ab.y, inv_sx, inv_sy, opts.antialias, clip_polys)
+            continue
+        }
+        if item.kind is .Dimension { x1, y1, x2, y2, offset, dim_kind, unit, precision } {
+            let p1 = item.transform.apply(vec_geom.Pt.new(x1, y1))
+            let p2 = item.transform.apply(vec_geom.Pt.new(x2, y2))
+            let dx = p2.x - p1.x
+            let dy = p2.y - p1.y
+            let dist = std.f64.hypot(dx, dy)
+            if dist < 1.0 { continue }
+            let nx = -dy / dist * offset
+            let ny = dx / dist * offset
+            let d1 = vec_geom.Pt.new(p1.x + nx, p1.y + ny)
+            let d2 = vec_geom.Pt.new(p2.x + nx, p2.y + ny)
+            let ux = dx / dist
+            let uy = dy / dist
+            let arrow = 7.0
+            let lines = vec_geom.Path.new()
+            // Extension lines & main bar
+            lines.move_to(p1.x, p1.y); lines.line_to(d1.x, d1.y)
+            lines.move_to(p2.x, p2.y); lines.line_to(d2.x, d2.y)
+            lines.move_to(d1.x, d1.y); lines.line_to(d2.x, d2.y)
+            // Arrowheads
+            lines.move_to(d1.x + ux * arrow - uy * 3.5, d1.y + uy * arrow + ux * 3.5)
+            lines.line_to(d1.x, d1.y)
+            lines.line_to(d1.x + ux * arrow + uy * 3.5, d1.y + uy * arrow - ux * 3.5)
+            lines.move_to(d2.x - ux * arrow - uy * 3.5, d2.y - uy * arrow + ux * 3.5)
+            lines.line_to(d2.x, d2.y)
+            lines.line_to(d2.x - ux * arrow + uy * 3.5, d2.y - uy * arrow - ux * 3.5)
+            let dim_col = if item.style.stroke is .Some(st) { st.paint.preview_color() ?? vec_doc.Color.rgb(59, 130, 246) } else { vec_doc.Color.rgb(59, 130, 246) }
+            let dim_paint = vec_doc.Paint.Solid { color: dim_col }
+            let sc_lines = lines.transform(doc_to_px)
+            let lst = vec_doc.Stroke { paint: dim_paint.clone(), width: std.f64.max(1.2, 1.5 * avg_scale), cap: .Round, join: .Round }
+            let lpolys = stroke_to_polylines(sc_lines, lst, 0.35)
+            rasterize_polylines(mut canvas, lpolys.view_of(), dim_paint.clone(), .NonZero, eff_op, .Normal, lines.bounds(), ab.x, ab.y, inv_sx, inv_sy, opts.antialias, clip_polys.clone())
+            // Centered measurement text
+            let val = if dim_kind == "angle" { std.f64.abs(std.f64.atan2(dy, dx) * 180.0 / std.f64.PI) } else { dist }
+            let lbl = format_dimension_label(val, dim_kind, unit, precision)
+            let mid = d1.lerp(d2, 0.5)
+            let txt_p = text_to_path(mid.x, mid.y - 6.0, lbl, 12.0, .Center, 0.5)
+            let sc_txt = txt_p.transform(doc_to_px)
+            let tst = vec_doc.Stroke { paint: dim_paint.clone(), width: std.f64.max(1.0, 1.2 * avg_scale), cap: .Round, join: .Round }
+            let tpolys = stroke_to_polylines(sc_txt, tst, 0.35)
+            rasterize_polylines(mut canvas, tpolys.view_of(), dim_paint, .NonZero, eff_op, .Normal, txt_p.bounds(), ab.x, ab.y, inv_sx, inv_sy, opts.antialias, clip_polys)
             continue
         }
         let world_path = item.world_path()
@@ -283,10 +404,14 @@ pub fn render_document(doc: vec_doc.Document, opts: RenderOptions = RenderOption
         let bbox_doc = world_path.bounds()
         let screen_path = world_path.transform(doc_to_px)
 
+        // Drop Shadow & Outer Glow behind artwork
+        render_drop_shadow(mut canvas, screen_path, item.style.drop_shadow, eff_op, avg_scale, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, clip_polys.clone())
+        render_outer_glow(mut canvas, screen_path, item.style.outer_glow, eff_op, avg_scale, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, clip_polys.clone())
+
         // Fill
         if !(item.style.fill is .None) {
             let polys = screen_path.flatten(0.35)
-            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, item.style.fill_rule, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, item.style.fill_rule, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias, clip_polys.clone())
         }
         // Stroke
         if item.style.stroke is .Some(st) {
@@ -298,7 +423,7 @@ pub fn render_document(doc: vec_doc.Document, opts: RenderOptions = RenderOption
                 scaled_st.dash = scaled_dash
                 scaled_st.dash_offset = st.dash_offset * avg_scale
                 let stroke_polys = stroke_to_polylines(screen_path, scaled_st, 0.35)
-                rasterize_polylines(mut canvas, stroke_polys.view_of(), st.paint, .NonZero, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+                rasterize_polylines(mut canvas, stroke_polys.view_of(), st.paint, .NonZero, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias, clip_polys)
             }
         }
     }

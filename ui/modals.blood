@@ -67,17 +67,21 @@ pub enum IoJob {
 /// New Document modal using `poraui.modal`, `poraui.input`, `poraui.color_swatch_picker`, and `poraui.button`.
 priv fn draw_new_doc_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
     let spec = poraui.Panel {
-        width: 500.0
+        width: 520.0
         padding: 20.0
         gap: 14.0
         header_icon: .Some(.FilePlus)
         backdrop: .Opaque
     }
-    let presets: [(str, str, f64, f64); 4] = [
-        ("Blank", "blank", 800.0, 600.0),
-        ("Neon Drive", "neon", 800.0, 600.0),
-        ("Pathfinder", "shapes", 800.0, 600.0),
-        ("Dusk Poster", "poster", 800.0, 600.0),
+    let presets_r1: [(str, str, f64, f64); 3] = [
+        ("Blank Canvas", "blank", 800.0, 600.0),
+        ("Neon Drive", "neon", 600.0, 700.0),
+        ("Live Blends (Ribbons)", "ribbons", 720.0, 480.0),
+    ]
+    let presets_r2: [(str, str, f64, f64); 3] = [
+        ("Radial Mandala", "mandala", 600.0, 600.0),
+        ("Pathfinder Shapes", "shapes", 640.0, 480.0),
+        ("Dusk Poster", "poster", 600.0, 480.0),
     ]
     let bg_swatches: Vec<poraui.core.PickerColor> = [
         to_picker_color(vec_doc.Color.rgb(255, 255, 255)),
@@ -88,14 +92,26 @@ priv fn draw_new_doc_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>)
     ]
     poraui.modal(mut v, "new_doc_modal", "New Document", t, spec, .CloseModal) { mut v =>
         poraui.field(mut v, "preset_field", "Starter Template", false, t) { mut v =>
-            v.row("preset_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                for (lbl, key, pw, ph) in presets {
-                    let active = s.new_preset == key
-                    poraui.toggle_button(mut v, "pre_$key", lbl, active, t, poraui.Button {
-                        variant: .Tertiary
-                        size: .Sm
-                        radius: .Sm
-                    }, .SetNewPreset { preset: key.clone(), w: pw, h: ph })
+            v.col("preset_rows", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.row("preset_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    for (lbl, key, pw, ph) in presets_r1 {
+                        let active = s.new_preset == key
+                        poraui.toggle_button(mut v, "pre_$key", lbl, active, t, poraui.Button {
+                            variant: .Tertiary
+                            size: .Sm
+                            radius: .Sm
+                        }, .SetNewPreset { preset: key.clone(), w: pw, h: ph })
+                    }
+                }
+                v.row("preset_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    for (lbl, key, pw, ph) in presets_r2 {
+                        let active = s.new_preset == key
+                        poraui.toggle_button(mut v, "pre_$key", lbl, active, t, poraui.Button {
+                            variant: .Tertiary
+                            size: .Sm
+                            radius: .Sm
+                        }, .SetNewPreset { preset: key.clone(), w: pw, h: ph })
+                    }
                 }
             }
         }

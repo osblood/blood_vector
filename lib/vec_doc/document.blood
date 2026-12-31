@@ -9,11 +9,12 @@ pub enum ShapeKind {
     Star { cx: f64, cy: f64, outer_r: f64, inner_r: f64, points: u64, rotation_deg: f64 = -90.0 }
     Line { x1: f64, y1: f64, x2: f64, y2: f64 }
     Path { path: vec_geom.Path }
-    Text { x: f64, y: f64, content: str, font_size: f64 = 24.0, font_family: str = "Sans", bold: bool = false, align: TextAlign = .Start }
+    Text { x: f64, y: f64, content: str, font_size: f64 = 24.0, font_family: str = "Sans", bold: bool = false, align: TextAlign = .Start, letter_spacing: f64 = 0.0 }
+    Dimension { x1: f64, y1: f64, x2: f64, y2: f64, offset: f64 = 24.0, dim_kind: str = "linear", unit: str = "px", precision: u64 = 1 }
     Group { children: Vec<u64> = [], clip_first: bool = false }
 }
 
-/// Convert a shape into its local-space geometric path (Groups and Text return bounds/empty).
+/// Convert a shape into its local-space geometric path (Groups return empty).
 pub fn ShapeKind.to_path(k: ShapeKind) -> vec_geom.Path {
     match k {
         .Rect { x, y, w, h, rx, ry } => vec_geom.Path.rect(x, y, w, h, rx, ry)
@@ -22,14 +23,28 @@ pub fn ShapeKind.to_path(k: ShapeKind) -> vec_geom.Path {
         .Star { cx, cy, outer_r, inner_r, points, rotation_deg } => vec_geom.Path.star(cx, cy, outer_r, inner_r, points, rotation_deg)
         .Line { x1, y1, x2, y2 } => vec_geom.Path.line_seg(x1, y1, x2, y2)
         .Path { path } => path.clone()
-        .Text { x, y, content, font_size, align, .. } => {
-            let w = std.f64.max(font_size * 0.65 * content.len().to_f64(), font_size)
+        .Text { x, y, content, font_size, align, letter_spacing, .. } => {
+            let adv = font_size * 0.68 + letter_spacing
+            let w = std.f64.max(adv * content.len().to_f64(), font_size)
             let tx = match align {
                 .Center => x - w * 0.5
                 .End => x - w
                 .Start => x
             }
             vec_geom.Path.rect(tx, y - font_size * 0.85, w, font_size * 1.1)
+        }
+        .Dimension { x1, y1, x2, y2, offset, .. } => {
+            let dx = x2 - x1
+            let dy = y2 - y1
+            let len = std.f64.max(1.0, std.f64.hypot(dx, dy))
+            let nx = -dy / len * offset
+            let ny = dx / len * offset
+            let p = vec_geom.Path.new()
+            p.move_to(x1, y1)
+            p.line_to(x1 + nx, y1 + ny)
+            p.line_to(x2 + nx, y2 + ny)
+            p.line_to(x2, y2)
+            p
         }
         .Group { .. } => vec_geom.Path.new()
     }
@@ -44,6 +59,7 @@ pub fn ShapeKind.kind_name(k: ShapeKind) -> str {
         .Line { .. } => "Line"
         .Path { .. } => "Path"
         .Text { .. } => "Text"
+        .Dimension { .. } => "Dimension"
         .Group { .. } => "Group"
     }
 }
@@ -58,6 +74,7 @@ pub struct Item {
     pub visible: bool = true
     pub locked: bool = false
     pub layer_id: u64 = 1
+    pub clip_mask_id: Option<u64> = .None
 }
 
 /// Transformed world-space path of an item.
@@ -187,6 +204,36 @@ pub fn Document.add_artboard(mut d: Document, name: str, x: f64, y: f64, width: 
     id
 }
 
+pub fn Document.duplicate_artboard(mut d: Document, idx: u64) -> Option<u64> {
+    if idx >= d.artboards.len() { return .None }
+    let src = d.artboards[idx].clone()
+    let id = d.alloc_id()
+    d.artboards.push(Artboard {
+        id
+        name: "${src.name} Copy"
+        x: src.x + src.width + 40.0
+        y: src.y
+        width: src.width
+        height: src.height
+        background: src.background
+    })
+    d.active_artboard = d.artboards.len() - 1
+    .Some(id)
+}
+
+pub fn Document.remove_artboard(mut d: Document, idx: u64) -> bool {
+    if d.artboards.len() <= 1 || idx >= d.artboards.len() { return false }
+    let next: Vec<Artboard> = []
+    for i in 0..d.artboards.len() {
+        if i != idx { next.push(d.artboards[i].clone()) }
+    }
+    d.artboards = next
+    if d.active_artboard >= d.artboards.len() {
+        d.active_artboard = d.artboards.len() - 1
+    }
+    true
+}
+
 pub fn Document.add_item(mut d: Document, name: str, move kind: ShapeKind, move style: Style) -> u64 {
     let id = d.alloc_id()
     let layer_id = d.active_layer
@@ -260,7 +307,7 @@ pub fn Document.hit_test(d: Document, pt: vec_geom.Pt) -> Option<u64> {
         if !b.contains(pt) { continue }
         let hit_fill = !(item.style.fill is .None) && p.contains_point(pt, item.style.fill_rule == .EvenOdd)
         let hit_stroke = if item.style.stroke is .Some(st) { p.hit_stroke(pt, st.width) } else { false }
-        let hit_text = (item.kind is .Text { .. }) && p.bounds().contains(pt)
+        let hit_text = (item.kind is .Text { .. } || item.kind is .Dimension { .. }) && p.bounds().expand(6.0).contains(pt)
         if hit_fill || hit_stroke || hit_text { return .Some(item.id) }
     }
     .None
@@ -448,6 +495,232 @@ pub fn Document.ungroup_item(mut d: Document, id: u64) -> Vec<u64> {
     }
     let _ = d.remove_item(id)
     children
+}
+
+/// Make the last/topmost selected item a clipping mask for all other selected items.
+pub fn Document.make_clipping_mask(mut d: Document, ids: [u64]) -> bool {
+    if ids.len < 2 { return false }
+    // Choose highest Z-order item among selected as mask
+    let mask_id: u64 = 0
+    let mask_idx: u64 = 0
+    let found_mask = false
+    for id in ids {
+        if d.find_item_idx(id) is .Some(idx) {
+            if !found_mask || idx >= mask_idx {
+                mask_id = id
+                mask_idx = idx
+                found_mask = true
+            }
+        }
+    }
+    if !found_mask { return false }
+    let clipped: u64 = 0
+    for id in ids {
+        if id == mask_id { continue }
+        if d.find_item_idx(id) is .Some(idx) {
+            d.items[idx].clip_mask_id = .Some(mask_id)
+            clipped += 1
+        }
+    }
+    // Make the mask itself outline-only so clipped content shines through
+    d.items[mask_idx].style.fill = .None
+    clipped > 0
+}
+
+priv fn slice_has_id(ids: [u64], target: u64) -> bool {
+    for x in ids { if x == target { return true } }
+    false
+}
+
+/// Release clipping masks on selected items (or items clipped by selected mask).
+pub fn Document.release_clipping_mask(mut d: Document, ids: [u64]) -> u64 {
+    let released: u64 = 0
+    for i in 0..d.items.len() {
+        let should_clear = if slice_has_id(ids, d.items[i].id) && d.items[i].clip_mask_id.is_some() { true }
+            else if d.items[i].clip_mask_id is .Some(mid) && slice_has_id(ids, mid) { true }
+            else { false }
+        if should_clear {
+            d.items[i].clip_mask_id = .None
+            released += 1
+        }
+    }
+    released
+}
+
+/// Uniformly resample a polyline to `count` vertices for smooth Live Blend path interpolation.
+priv fn resample_polyline(poly: vec_geom.Polyline, count: u64) -> Vec<vec_geom.Pt> {
+    let n = poly.pts.len()
+    if n == 0 || count == 0 { return [] }
+    if n == 1 { return Vec.filled<vec_geom.Pt>(count, poly.pts[0]) }
+    let seg_count = if poly.closed { n } else { n - 1 }
+    let cum: Vec<f64> = [0.0]
+    let total = 0.0
+    for i in 0..seg_count {
+        let a = poly.pts[i]
+        let b = poly.pts[(i + 1) % n]
+        total += a.dist(b)
+        cum.push(total)
+    }
+    if total < 1.0e-6 { return Vec.filled<vec_geom.Pt>(count, poly.pts[0]) }
+    let out: Vec<vec_geom.Pt> = []
+    let denom = if poly.closed { count.to_f64() } else { std.f64.max(1.0, (count - 1).to_f64()) }
+    for k in 0..count {
+        let target = total * (k.to_f64() / denom)
+        let seg_i: u64 = 0
+        while seg_i + 1 < seg_count && cum[seg_i + 1] < target { seg_i += 1 }
+        let d0 = cum[seg_i]
+        let d1 = cum[seg_i + 1]
+        let frac = if d1 - d0 > 1.0e-9 { (target - d0) / (d1 - d0) } else { 0.0 }
+        let a = poly.pts[seg_i]
+        let b = poly.pts[(seg_i + 1) % n]
+        out.push(a.lerp(b, frac))
+    }
+    out
+}
+
+/// Create a Live Blend of `steps` smoothly interpolated paths and colors between two items.
+pub fn Document.create_live_blend(mut d: Document, id_a: u64, id_b: u64, steps: u64 = 12) -> Vec<u64> {
+    let .Some(ia) = d.find_item_idx(id_a) else { return [] }
+    let .Some(ib) = d.find_item_idx(id_b) else { return [] }
+    let item_a = d.items[ia].clone()
+    let item_b = d.items[ib].clone()
+    let polys_a = item_a.world_path().flatten(0.6)
+    let polys_b = item_b.world_path().flatten(0.6)
+    if polys_a.is_empty() || polys_b.is_empty() { return [] }
+    let samples: u64 = 48
+    let pts_a = resample_polyline(polys_a[0], samples)
+    let pts_b = resample_polyline(polys_b[0], samples)
+    let closed = polys_a[0].closed && polys_b[0].closed
+    let n_steps = std.num.clamp(steps, 1u64, 48u64)
+    let fill_a = item_a.style.fill.preview_color()
+    let fill_b = item_b.style.fill.preview_color()
+    let stroke_a: Option<Color> = if item_a.style.stroke is .Some(st) { st.paint.preview_color() } else { .None }
+    let stroke_b: Option<Color> = if item_b.style.stroke is .Some(st) { st.paint.preview_color() } else { .None }
+    let sw_a = if item_a.style.stroke is .Some(st) { st.width } else { 0.0 }
+    let sw_b = if item_b.style.stroke is .Some(st) { st.width } else { 0.0 }
+    let created: Vec<u64> = []
+    for k in 1..(n_steps + 1) {
+        let t = k.to_f64() / (n_steps + 1).to_f64()
+        let pts: Vec<vec_geom.Pt> = []
+        for s in 0..samples {
+            pts.push(pts_a[s].lerp(pts_b[s], t))
+        }
+        let path = vec_geom.Path.from_polyline(vec_geom.Polyline { pts, closed })
+        let fill: Paint = if fill_a is .Some(ca) && fill_b is .Some(cb) { .Solid { color: Color.lerp(ca, cb, t) } }
+            else if fill_a is .Some(ca) { .Solid { color: ca } }
+            else if fill_b is .Some(cb) { .Solid { color: cb } }
+            else { .None }
+        let stroke: Option<Stroke> = if stroke_a is .Some(sa) && stroke_b is .Some(sb) {
+            .Some(Stroke { paint: .Solid { color: Color.lerp(sa, sb, t) }, width: sw_a + (sw_b - sw_a) * t, cap: .Round, join: .Round })
+        } else if stroke_a is .Some(sa) && sw_a > 0.0 {
+            .Some(Stroke { paint: .Solid { color: sa }, width: sw_a, cap: .Round, join: .Round })
+        } else {
+            .None
+        }
+        let op = item_a.style.opacity + (item_b.style.opacity - item_a.style.opacity) * t
+        let nid = d.add_item("Blend Step $k", .Path { path }, Style { fill, stroke, opacity: op })
+        created.push(nid)
+    }
+    created
+}
+
+/// Live Radial Repeat: place `count` rotated copies of an item around a ring of `radius`.
+pub fn Document.create_radial_repeat(mut d: Document, id: u64, count: u64 = 8, radius: f64 = 90.0) -> Vec<u64> {
+    let .Some(idx) = d.find_item_idx(id) else { return [] }
+    let src = d.items[idx].clone()
+    let b = src.bounds()
+    if b.is_empty() { return [] }
+    let c = b.center()
+    let n = std.num.clamp(count, 2u64, 36u64)
+    let created: Vec<u64> = []
+    for k in 0..n {
+        let ang_deg = 360.0 * k.to_f64() / n.to_f64()
+        let rad = ang_deg * std.f64.PI / 180.0
+        let dx = std.f64.cos(rad) * radius
+        let dy = std.f64.sin(rad) * radius
+        let copy = src.clone()
+        let nid = d.alloc_id()
+        copy.id = nid
+        copy.name = "${src.name} R${k + 1}"
+        let tf = vec_geom.Affine.translate(dx, dy).mul(vec_geom.Affine.rotate_at(ang_deg + 90.0, c))
+        copy.transform = tf.mul(copy.transform)
+        d.items.push(copy)
+        created.push(nid)
+    }
+    created
+}
+
+/// Live Grid Repeat: tile an item into a `rows x cols` grid with given spacing.
+pub fn Document.create_grid_repeat(mut d: Document, id: u64, rows: u64 = 2, cols: u64 = 3, spacing_x: f64 = 20.0, spacing_y: f64 = 20.0) -> Vec<u64> {
+    let .Some(idx) = d.find_item_idx(id) else { return [] }
+    let src = d.items[idx].clone()
+    let b = src.bounds()
+    if b.is_empty() { return [] }
+    let step_x = b.width() + spacing_x
+    let step_y = b.height() + spacing_y
+    let nr = std.num.clamp(rows, 1u64, 8u64)
+    let nc = std.num.clamp(cols, 1u64, 8u64)
+    let created: Vec<u64> = []
+    for r in 0..nr {
+        for c in 0..nc {
+            if r == 0 && c == 0 { continue }
+            let copy = src.clone()
+            let nid = d.alloc_id()
+            copy.id = nid
+            copy.name = "${src.name} (${r + 1},${c + 1})"
+            let tf = vec_geom.Affine.translate(c.to_f64() * step_x, r.to_f64() * step_y)
+            copy.transform = tf.mul(copy.transform)
+            d.items.push(copy)
+            created.push(nid)
+        }
+    }
+    created
+}
+
+/// Envelope Distort / Warp: deform a shape's geometry using `arc`, `flag`, `bulge`, or `rise` with `bend in [-1, 1]`.
+pub fn Document.envelope_warp(mut d: Document, id: u64, style: str, bend_in: f64 = 0.35) -> bool {
+    let .Some(idx) = d.find_item_idx(id) else { return false }
+    let wp = d.items[idx].world_path()
+    let b = wp.bounds()
+    if wp.is_empty() || b.is_empty() { return false }
+    let bend = std.f64.clamp(bend_in, -1.0, 1.0)
+    let bw = std.f64.max(b.width(), 1.0)
+    let bh = std.f64.max(b.height(), 1.0)
+    let cx = b.center().x
+    let cy = b.center().y
+    let out = vec_geom.Path.new()
+    for poly in wp.flatten(0.4) {
+        let dense = resample_polyline(poly, std.num.max(24u64, std.num.min(96u64, poly.pts.len() * 2)))
+        let warped: Vec<vec_geom.Pt> = []
+        for pt in dense {
+            let u = (pt.x - b.min_x) / bw * 2.0 - 1.0
+            let v = (pt.y - b.min_y) / bh * 2.0 - 1.0
+            let nx = pt.x
+            let ny = pt.y
+            match style {
+                "flag" => {
+                    ny = pt.y + std.f64.sin(u * std.f64.PI) * bend * bh * 0.45
+                }
+                "bulge" => {
+                    let factor = 1.0 + bend * 0.6 * (1.0 - u * u) * (1.0 - v * v)
+                    nx = cx + (pt.x - cx) * factor
+                    ny = cy + (pt.y - cy) * factor
+                }
+                "rise" => {
+                    ny = pt.y - u * bend * bh * 0.4
+                }
+                _ => {
+                    // "arc": smooth parabolic arch
+                    ny = pt.y - (1.0 - u * u) * bend * bh * 0.55
+                }
+            }
+            warped.push(vec_geom.Pt.new(nx, ny))
+        }
+        out.append(vec_geom.Path.from_polyline(vec_geom.Polyline { pts: warped, closed: poly.closed }))
+    }
+    d.items[idx].kind = .Path { path: out }
+    d.items[idx].transform = vec_geom.Affine.identity()
+    true
 }
 
 /// Apply a Pathfinder boolean operation to two items, creating a new Path item and removing the originals.

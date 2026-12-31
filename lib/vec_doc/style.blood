@@ -246,6 +246,26 @@ pub enum BlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }
 @derive(Copy, Eq, std.Json)
 pub enum TextAlign { Start, Center, End }
 
+/// Live Outer Glow appearance effect (Neon Drive / glow styling).
+@derive(Copy, std.Json)
+pub struct OuterGlow {
+    pub enabled: bool = false
+    pub color: Color = Color { r: 255, g: 80, b: 190, a: 255 }
+    pub radius: f64 = 12.0
+    pub opacity: f64 = 0.65
+}
+
+/// Live Drop Shadow appearance effect.
+@derive(Copy, std.Json)
+pub struct DropShadow {
+    pub enabled: bool = false
+    pub color: Color = Color { r: 0, g: 0, b: 0, a: 255 }
+    pub dx: f64 = 6.0
+    pub dy: f64 = 8.0
+    pub radius: f64 = 10.0
+    pub opacity: f64 = 0.45
+}
+
 @derive(std.Json)
 pub struct Stroke {
     pub paint: Paint = .None
@@ -268,6 +288,8 @@ pub struct Style {
     pub stroke: Option<Stroke> = .None
     pub opacity: f64 = 1.0
     pub blend: BlendMode = .Normal
+    pub outer_glow: OuterGlow = OuterGlow {}
+    pub drop_shadow: DropShadow = DropShadow {}
 }
 
 pub fn Style.filled(color: Color) -> Style {

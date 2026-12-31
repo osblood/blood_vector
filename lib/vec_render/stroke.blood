@@ -74,6 +74,18 @@ priv fn add_arc_points(mut out: Vec<vec_geom.Pt>, center: vec_geom.Pt, radius: f
     }
 }
 
+priv fn push_cw_poly(mut out: Vec<vec_geom.Polyline>, pts: Vec<vec_geom.Pt>) {
+    if pts.len() < 3 { return }
+    if vec_geom.polyline_signed_area(pts.view_of()) >= 0.0 {
+        out.push(vec_geom.Polyline { pts: pts.clone(), closed: true })
+        return
+    }
+    let rev: Vec<vec_geom.Pt> = []
+    let n = pts.len()
+    for i in 0..n { rev.push(pts[n - 1 - i]) }
+    out.push(vec_geom.Polyline { pts: rev, closed: true })
+}
+
 /// Expand a single segment into a thick quad (plus optional round/square endcaps) as closed fill polygons.
 priv fn expand_polyline_stroke(poly: vec_geom.Polyline, st: vec_doc.Stroke, mut out: Vec<vec_geom.Polyline>) {
     let n = poly.pts.len()
@@ -91,23 +103,20 @@ priv fn expand_polyline_stroke(poly: vec_geom.Polyline, st: vec_doc.Stroke, mut 
         let nrm = vec_geom.Pt.new(-dir.y * hw, dir.x * hw)
         let sa = if !poly.closed && i == 0 && st.cap == .Square { a.sub(dir.scale(hw)) } else { a }
         let sb = if !poly.closed && i + 1 == edge_count && st.cap == .Square { b.add(dir.scale(hw)) } else { b }
-        out.push(vec_geom.Polyline {
-            pts: [sa.sub(nrm), sb.sub(nrm), sb.add(nrm), sa.add(nrm)]
-            closed: true
-        })
+        push_cw_poly(mut out, [sa.sub(nrm), sb.sub(nrm), sb.add(nrm), sa.add(nrm)])
         // Round caps at open endpoints
         if !poly.closed && st.cap == .Round {
             if i == 0 {
                 let ang = std.f64.atan2(nrm.y, nrm.x)
                 let cap: Vec<vec_geom.Pt> = [a.add(nrm)]
                 add_arc_points(mut cap, a, hw, ang, std.f64.PI, 8)
-                out.push(vec_geom.Polyline { pts: cap, closed: true })
+                push_cw_poly(mut out, cap)
             }
             if i + 1 == edge_count {
                 let ang = std.f64.atan2(-nrm.y, -nrm.x)
                 let cap: Vec<vec_geom.Pt> = [b.sub(nrm)]
                 add_arc_points(mut cap, b, hw, ang, std.f64.PI, 8)
-                out.push(vec_geom.Polyline { pts: cap, closed: true })
+                push_cw_poly(mut out, cap)
             }
         }
     }
@@ -137,7 +146,7 @@ priv fn expand_polyline_stroke(poly: vec_geom.Polyline, st: vec_doc.Stroke, mut 
                 if side < 0.0 && sweep > 0.0 { sweep -= std.f64.TAU }
                 let fan: Vec<vec_geom.Pt> = [cur, p1]
                 add_arc_points(mut fan, cur, hw, a0, sweep, 6)
-                out.push(vec_geom.Polyline { pts: fan, closed: true })
+                push_cw_poly(mut out, fan)
             }
             .Miter => {
                 let bis = n1.add(n2)
@@ -148,16 +157,16 @@ priv fn expand_polyline_stroke(poly: vec_geom.Polyline, st: vec_doc.Stroke, mut 
                     let cos_half = bdir.dot(n1.scale(1.0 / hw))
                     if cos_half > 1.0e-4 && (1.0 / cos_half) <= st.miter_limit {
                         let tip = cur.add(bdir.scale(hw / cos_half))
-                        out.push(vec_geom.Polyline { pts: [cur, p1, tip, p2], closed: true })
+                        push_cw_poly(mut out, [cur, p1, tip, p2])
                         miter_ok = true
                     }
                 }
                 if !miter_ok {
-                    out.push(vec_geom.Polyline { pts: [cur, p1, p2], closed: true })
+                    push_cw_poly(mut out, [cur, p1, p2])
                 }
             }
             .Bevel => {
-                out.push(vec_geom.Polyline { pts: [cur, p1, p2], closed: true })
+                push_cw_poly(mut out, [cur, p1, p2])
             }
         }
     }
@@ -211,17 +220,23 @@ priv fn glyph_strokes(ch: u8) -> Vec<(f64, f64, f64, f64)> {
         '3' => [(0.15, 0.12, 0.55, 0.0), (0.55, 0.0, 0.86, 0.24), (0.86, 0.24, 0.45, 0.5), (0.45, 0.5, 0.88, 0.76), (0.88, 0.76, 0.5, 1.0), (0.5, 1.0, 0.15, 0.86)]
         '4' => [(0.72, 1.0, 0.72, 0.0), (0.72, 0.0, 0.12, 0.68), (0.12, 0.68, 0.9, 0.68)]
         '5' => [(0.85, 0.0, 0.2, 0.0), (0.2, 0.0, 0.18, 0.46), (0.18, 0.46, 0.65, 0.46), (0.65, 0.46, 0.88, 0.72), (0.88, 0.72, 0.5, 1.0), (0.5, 1.0, 0.15, 0.86)]
+        '6' => [(0.82, 0.12, 0.48, 0.0), (0.48, 0.0, 0.15, 0.28), (0.15, 0.28, 0.15, 0.8), (0.15, 0.8, 0.5, 1.0), (0.5, 1.0, 0.86, 0.76), (0.86, 0.76, 0.86, 0.54), (0.86, 0.54, 0.5, 0.44), (0.5, 0.44, 0.15, 0.58)]
+        '7' => [(0.14, 0.0, 0.88, 0.0), (0.88, 0.0, 0.36, 1.0)]
+        '8' => [(0.5, 0.0, 0.84, 0.2), (0.84, 0.2, 0.5, 0.48), (0.5, 0.48, 0.16, 0.2), (0.16, 0.2, 0.5, 0.0), (0.5, 0.48, 0.86, 0.76), (0.86, 0.76, 0.5, 1.0), (0.5, 1.0, 0.14, 0.76), (0.14, 0.76, 0.5, 0.48)]
+        '9' => [(0.85, 0.42, 0.5, 0.54), (0.5, 0.54, 0.14, 0.36), (0.14, 0.36, 0.14, 0.18), (0.14, 0.18, 0.5, 0.0), (0.5, 0.0, 0.85, 0.22), (0.85, 0.22, 0.85, 0.78), (0.85, 0.78, 0.45, 1.0), (0.45, 1.0, 0.18, 0.88)]
         '-' => [(0.18, 0.52, 0.82, 0.52)]
         '.' => [(0.45, 0.92, 0.55, 0.92)]
+        '/' => [(0.2, 1.0, 0.8, 0.0)]
+        '%' => [(0.15, 0.95, 0.85, 0.05), (0.2, 0.18, 0.32, 0.18), (0.68, 0.82, 0.8, 0.82)]
         _ => []
     }
 }
 
 /// Convert a text string into a vector path of stroked glyph outlines for fallback rasterization.
-pub fn text_to_path(x: f64, y: f64, content: str, font_size: f64, align: vec_doc.TextAlign) -> vec_geom.Path {
+pub fn text_to_path(x: f64, y: f64, content: str, font_size: f64, align: vec_doc.TextAlign, letter_spacing: f64 = 0.0) -> vec_geom.Path {
     let p = vec_geom.Path.new()
     let bs = std.bytes.of_str(content)
-    let adv = font_size * 0.68
+    let adv = std.f64.max(font_size * 0.25, font_size * 0.68 + letter_spacing)
     let total_w = bs.len().to_f64() * adv
     let start_x = match align {
         .Start => x

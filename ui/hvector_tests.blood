@@ -48,10 +48,10 @@ test "quick insert adds shapes, marks dirty, and undo/redo restores state" {
 test "layers tab adds layer and toggles visibility" {
     let h = open_harness("canvas", true)
     let init_layers = h.model.session.doc.layers.len()
-    // Click Layers tab (index 1 in poraui.tabs)
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#1")
+    // Click Layers tab (index 2 in poraui.tabs: Props | FX | Layers | Boards)
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#2")
     h.redraw()
-    assert h.model.right_tab == 1
+    assert h.model.right_tab == 2
     assert h.speak("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/lay_lbl").contains("Layers")
 
     assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/add_layer/action")
@@ -97,4 +97,23 @@ test "file modals (New Document & Export As), Command Palette, and Theme toggle 
     assert h.click("root_stack/studio_page/shell/top_bar/btn_cmd/action")
     let _ = h.settle(240)
     assert h.model.palette.overlay.open
+}
+
+test "FX tab (Outer Glow, Live Blend, Radial Repeat, Warp) and Boards tab work end-to-end" {
+    let h = open_harness("fx_panel", true)
+    assert h.model.right_tab == 1
+    let init_items = h.model.session.doc.items.len()
+    // Click Create Live Blend button
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_blend/btn_blend_go/action")
+    h.redraw()
+    assert h.model.session.doc.items.len() == init_items + h.model.blend_steps
+
+    // Switch to Boards tab (index 3) and add a second artboard
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#3")
+    h.redraw()
+    assert h.model.right_tab == 3
+    assert h.model.session.doc.artboards.len() == 1
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/boards_card/ab_hdr/ab_add/action")
+    h.redraw()
+    assert h.model.session.doc.artboards.len() == 2
 }
