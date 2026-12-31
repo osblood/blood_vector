@@ -1,6 +1,6 @@
 # Headless OSchema RPC Backend
 
-Blood Vector ships a two-program architecture following the Hero `blood-one-binary` standard so headless servers, CI runners, and containers never pull in windowing or GPU dependencies.
+Blood Vector ships a two-app architecture following the Hero `blood-one-binary` standard so headless servers, CI runners, and containers never pull in windowing or GPU dependencies.
 
 <!-- mdbooklet:avoid-break-start -->
 | Binary & Package | Dependencies | Role |
