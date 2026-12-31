@@ -109,6 +109,7 @@ pub struct Model {
     pub pending_io: Option<IoJob> = .None
     pub dock_enabled: bool = false
     pub dock_back_pending: bool = false
+    pub should_quit: bool = false
 }
 
 priv fn make_command_palette() -> (poraui.PickerState, Vec<str>) {
@@ -1352,6 +1353,7 @@ pub fn update_model(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .DockBack => {
             s.dock_back_pending = true
+            s.should_quit = true
         }
         .SwitchTopTab { nav } => { s.top_tab = nav.focus(mut cmds) }
         .SwitchBottomTab { nav } => { s.bottom_tab = nav.focus(mut cmds) }
