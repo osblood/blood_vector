@@ -6,6 +6,7 @@ Blood Vector enforces strict compiler checking, zero lint warnings, pixel-level 
 
 All workflows are driven from the repository `Makefile` and `repo.mk` using Blood `0.0.28`:
 
+<!-- mdbooklet:avoid-break-start -->
 | Target | Description |
 |---|---|
 | `make libs` | Mirrors shared `../blood_lib` and `../poraui` libraries into `lib/` |
@@ -19,10 +20,21 @@ All workflows are driven from the repository `Makefile` and `repo.mk` using Bloo
 | `make snap` | Renders 20 full-resolution GPU PNGs (10 scenes × dark/light) into `target/snaps/` and verifies PNG headers and `1280×820` dimensions |
 | `make docs-check` | Validates chapter ordering with `hdocs check docs/blood_vector_manual` |
 | `make docs-build` | Strictly compiles PDF & EPUB outputs with `hdocs build docs/blood_vector_manual --strict` |
+<!-- mdbooklet:avoid-break-end -->
 
 ## Three-Layer Verification Strategy
 
-Blood Vector applies the Hero Blood UI testing pyramid alongside library and server tests:
+Blood Vector combines fast deterministic unit tests, hostless UI harness checks, and full-resolution headless GPU visual captures:
+
+```chart
+type  = "bar"
+title = "Automated Verification Coverage by Layer (56 Checks)"
+x     = ["Lib Units", "RPC Server", "UI Harness", "GPU Snaps"]
+
+[[series]]
+name = "Verified Checks"
+data = [22, 2, 12, 20]
+```
 
 1. **Library & Server Unit Tests (`*_tests.blood`):**
    - `lib/vec_geom/vec_geom_tests.blood`: Affine inversion, de Casteljau splitting, bounds, hit testing, boolean area checks, path offset, and SVG `d` round-trips.

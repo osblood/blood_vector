@@ -12,9 +12,9 @@ Native vector graphics editor, headless OSchema binary RPC service, and CLI writ
 | `lib/vec_doc` | Artboards, layers, shapes (Rect, Ellipse, Polygon, Star, Line, Path, Text, Group), solid & linear/radial gradients, strokes with caps/joins/dashes, swatches, alignment, undo/redo history |
 | `lib/vec_render` | 4x subpixel anti-aliased CPU RGBA8 rasterizer (fills, gradients, dashed/capped/joined strokes, blend modes, vector stroke text) + PNG, JPEG, BMP, QOI encoding via Blood `image` |
 | `lib/vec_io` | SVG 1.1/2.0 reader & writer (`xml`), native `.bvec` JSON and `.bvecz` ZIP (`zip`) project persistence, native vector PDF 1.4 cubic Bezier exporter |
-| `lib/vec_engine` | Unified VectorCraft-style JSON command registry (`40+` commands), editing session, selection, atomic batch execution (`execute_batch`), and tool state |
+| `lib/vec_engine` | Unified VectorCraft-style JSON command registry (`73` commands), editing session, selection, atomic batch execution (`execute_batch`), and tool state |
 | `services/blood_vector/` | OSchema service contract (`document`, `draw`, `system` domains — 32 RPC methods) embedded into `hvector` via `oschema meta` |
-| `server/` (`hvector`) | Headless binary RPC server (`--server`, `--start`, `--stop`, `--status`, `--meta`, `--try`) + headless CLI (`new`, `info`, `render`, `convert`, `run`, `batch`, `commands`) with **zero UI/GPU dependencies** |
+| `server/` (`hvector`) | Headless binary RPC server (`--server`, `--start`, `--stop`, `--status`, `--meta`, `try`) + headless CLI (`new`, `info`, `render`, `convert`, `run`, `batch`, `commands`) with **zero UI/GPU dependencies** |
 | `ui/` (`hvector_ui`) | Native GPU PoraUI desktop editor window, `--scene`/`--snap` headless capture, and `--debug` live inspection |
 
 ## Quick Start
@@ -22,7 +22,7 @@ Native vector graphics editor, headless OSchema binary RPC service, and CLI writ
 ```sh
 make check          # Generate OSchema bindings, gen-check, lint, and server tests
 make test-libs      # Run unit tests for all 5 lib/vec_* libraries
-make test-ui        # Run hostless PoraUI harness tests for hvector_ui
+make test-app       # Run hostless PoraUI harness tests for hvector_ui
 make build          # Build headless target/hvector
 make ui             # Build native GPU desktop target/hvector_ui
 make install        # Install both hvector and hvector_ui into ~/hero/bin

@@ -1,11 +1,12 @@
 # Document Model and Desktop Studio
 
-This chapter covers the core data types in `vec_doc`, the `hvector_ui` desktop studio layout, desktop menus, keyboard shortcuts, Live FX, the 2D HSB Color Picker, multi-artboards, the file browser, and theme persistence.
+This reference chapter documents the core data types in `vec_doc`, the `hvector_ui` desktop studio layout and menus, vector/typography/dimension inspectors, Live FX generators, multi-artboards, the PoraUI file browser, and preference persistence.
 
 ## Coordinate System, Artboards, and Shapes
 
 Blood Vector uses a top-left origin coordinate system (`+X` right, `+Y` down) measured in logical document points, matching SVG and screen layout conventions. A `vec_doc.Document` holds one or more `Artboard` entries (`x`, `y`, `width`, `height`, `background`) and a stack of `Layer` entries (`visible`, `locked`, `opacity`).
 
+<!-- mdbooklet:avoid-break-start -->
 | Shape Variant | Fields | Notes |
 |---|---|---|
 | `Rect` | `x`, `y`, `w`, `h`, `rx`, `ry` | Sharp or rounded corners approximated with `KAPPA` cubic Beziers |
@@ -17,11 +18,13 @@ Blood Vector uses a top-left origin coordinate system (`+X` right, `+Y` down) me
 | `Text` | `x`, `y`, `content`, `font_size`, `font_family`, `bold`, `letter_spacing`, `align` | Vector text exported natively to SVG/PDF and stroke-rendered in raster previews |
 | `Dimension` | `x1`, `y1`, `x2`, `y2`, `offset`, `dim_kind`, `unit`, `precision` | Technical linear, radius, or angle measurement annotation |
 | `Group` | `children: Vec<u64>`, `clip_first: bool` | Logical grouping and clipping-mask metadata |
+<!-- mdbooklet:avoid-break-end -->
 
 ## Desktop Studio Layout & Menu Bar
 
 `hvector_ui` is built natively on **PoraUI (`poraui.*`)** using the `.Poracode` studio theme (resolved once in `Model.theme` and updated on theme toggle).
 
+<!-- mdbooklet:avoid-break-start -->
 | Region | Controls |
 |---|---|
 | Top Header (`46 px`) | macOS traffic-light spacer, desktop menu bar (`File \| Edit \| Object \| Path \| Effect \| View`), `Undo` / `Redo`, Zoom (`-`, `100%`, `+`), **Command Palette**, `Light` / `Dark` theme toggle, and primary **Export** button |
@@ -29,6 +32,7 @@ Blood Vector uses a top-left origin coordinate system (`+X` right, `+Y` down) me
 | Left Tool Rail | 14 vector tools (`Select`, `Direct Select`, `Pen`, `Pencil`, `Rectangle`, `Ellipse`, `Polygon`, `Star`, `Line`, `Text`, `Dimension`, `Eyedropper`, `Hand`, `Zoom`) plus live Fill/Stroke swatch indicators and Swap button (automatically switches to 2 columns on short windows `< 680 px`) |
 | Center Viewport | Full-resolution GPU-textured artboard canvas with interactive click/drag drawing, hit-test selection, pan/zoom wheel support, 8-handle transform boxes, Bezier anchor & tangent handles, Smart Guides, and floating contextual toolbar (`Offset`, `Outline`, `Duplicate`, `Clip`, `Flip`, `Delete`) |
 | Split Right Inspector (`356 px`) | Top dock tabs (**Props**, **FX**, **Color**, **Boards**) stacked above the always-visible bottom dock (**Layers** with search filter, visibility/lock toggles, Z-order list, and quick actions; **History** with Undo/Redo stack) |
+<!-- mdbooklet:avoid-break-end -->
 
 ### Desktop Menus
 
@@ -39,34 +43,21 @@ Blood Vector uses a top-left origin coordinate system (`+X` right, `+Y` down) me
 - **Effect:** `Create Live Blend`, `Radial Repeat (Mandala)`, `Grid Repeat`, `Apply Envelope Warp`, `Enable/Disable Outer Glow`, `Enable/Disable Drop Shadow`, `Add Artboard`, `Duplicate Artboard`.
 - **View:** `Zoom In`, `Zoom Out`, `Reset Zoom (100%)`, `Show/Hide Grid`, `Enable/Disable Snap to Grid`, `Show/Hide Smart Guides`, `Command Palette…`, `Light / Dark Appearance`.
 
-## Keyboard Shortcuts
+## Contextual Inspectors: Type, Dimensions, Transform & Pathfinder
 
-Shortcuts are registered in `ui/menus.blood` (`declare_keys`) and automatically suppressed while a modal, dropdown menu, or Command Palette is open:
-
-| Key | Action | Key | Action |
-|---|---|---|---|
-| `V` | Select tool | `⌘N` | New Document modal |
-| `A` | Direct Select (node handles) | `⌘O` | Open File browser |
-| `P` / `N` | Pen / Pencil tool | `⌘S` / `⇧⌘S` | Save / Save As |
-| `R` / `E` | Rectangle / Ellipse tool | `⌥⇧⌘S` | Export Artwork modal |
-| `Y` / `S` | Polygon / Star tool | `⌘Z` / `⇧⌘Z` | Undo / Redo |
-| `L` / `T` / `D` | Line / Text / Dimension tool | `⌘D` / `⌫` | Duplicate / Delete selection |
-| `I` / `H` / `Z` | Eyedropper / Hand / Zoom tool | `⌘A` / `Esc` | Select All / Clear Selection |
-| `X` | Swap Fill & Stroke colors | `⌘G` / `⇧⌘G` | Group / Ungroup |
-| `⌘+` / `⌘−` / `⌘0` | Zoom In / Out / Reset 100% | `⌘K` | Open Command Palette |
-
-## Vector Tools, Typography, Dimensions, and Pathfinder
-
-The **Props** tab adapts contextually to the active selection:
+The **Props** tab adapts automatically to the active selection:
 
 - **Character & Type:** Appears when a `Text` item is selected, providing live text editing, `Bold` toggle, `Size (pt)` slider (`10–120 pt`), and `Tracking` slider (`-4..20`).
 - **Dimension Annotation:** Appears when a `Dimension` item is selected, switching between `linear`, `radius`, and `angle` modes, units (`px`, `mm`, `in`), and decimal precision (`.0`, `.1`, `.2`).
 - **Transform & Appearance:** Nudge (`±10 px`), scale (`0.9×` / `1.1×`), rotate (`±15°`), flip, fill swatches, stroke width (`0/1/2/4/8`), cap (`Butt`/`Round`), join (`Miter`/`Bevel`), dashed stroke switch, blend modes (`Normal`/`Multiply`/`Screen`), and opacity slider.
 - **Pathfinder & Path Ops:** `Unite`, `Subtract`, `Intersect`, `Exclude` booleans on two selected shapes, plus `Clip Mask` / `Release`, `To Path`, `Reverse`, and `Outline` stroke expansion.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 6: Radial Mandala artwork with a selected Radius Dimension annotation showing the contextual Dimension Annotation inspector." -->
 ![Radial Mandala Artwork with Dimension Annotation Inspector](img/mandala_light.png)
 
-## Live FX and Full Color Picker
+<!-- mdbooklet:page-break -->
+
+## Live FX and Color Controls
 
 ### FX Tab
 
@@ -77,13 +68,12 @@ The **FX** tab provides non-destructive style effects and live vector generators
 - **Live Repeat:** Generate **Radial Repeat** mandalas (`3–24` copies, `20–220 px` radius) or **Grid Repeat** arrays (`2×3`, `3×3`, `4×4`).
 - **Envelope Distort / Warp:** Apply `Arc`, `Flag`, `Bulge`, or `Rise` deformations with bend strength from `-100%` to `+100%`.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: Live FX tab demonstrating multi-step Live Blend ribbons, Outer Glow/Drop Shadow switches, and Radial/Grid Repeat controls." -->
 ![Live FX Inspector and Blend Ribbons](img/fx_panel_light.png)
 
 ### Color Tab
 
-The **Color** tab embeds PoraUI's native color controls (`poraui.color_area`, `poraui.color_slider`, `poraui.color_field`, and `poraui.color_swatch_picker`) with a **Fill / Stroke** target toggle, **Swap**, **None** (clear fill), and **Linear / Radial Gradient** controls with secondary stop swatches and angle slider (`0–360°`).
-
-![Full 2D HSB Color Picker and Gradient Controls](img/color_light.png)
+The **Color** tab embeds PoraUI's native color widgets (`poraui.color_area`, `poraui.color_slider`, `poraui.color_field`, and `poraui.color_swatch_picker`) with a **Fill / Stroke** target toggle, **Swap**, **None** (clear fill), and **Linear / Radial Gradient** controls with secondary stop swatches and angle slider (`0–360°`). See Figure 5 in [Your First Poster and Icon in 5 Minutes](03_first_project_guide.md) for the live Color Picker layout.
 
 ## Multi-Artboards, File Browser, and Theme Persistence
 
@@ -92,4 +82,5 @@ The **Color** tab embeds PoraUI's native color controls (`poraui.color_area`, `p
 - **Unsaved Changes Guard:** Attempting to load a demo preset while the active document has unsaved edits (`dirty == true`) opens a confirmation modal (`Don't Save`, `Cancel`, `Save…`) before discarding work.
 - **Light / Dark Theme Persistence:** `hvector_ui` defaults to Light appearance and persists every toggle immediately to `$PATH_VAR/studio_theme.txt` (falling back to `$HOME/hero/var/studio_theme.txt`). Recent file paths are persisted in `$PATH_VAR/hvector_ui_recent.txt`.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 8: Native PoraUI Open Vector File browser modal with Places sidebar, Recent list, breadcrumb path bar, and live filename filtering." -->
 ![Open Vector File Browser Modal](img/open_modal_light.png)

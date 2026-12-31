@@ -2,10 +2,12 @@
 
 Blood Vector reads and writes open vector and raster formats without external C libraries, relying on Blood's first-party `xml`, `zip`, and `image` packages alongside its own geometry and scanline engines.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 9: Export Artwork modal supporting 8 vector and raster formats, 1x/2x/3x scaling, transparent PNG/QOI backgrounds, and live pixel dimensions." -->
 ![Export Artwork Modal with Vector and Raster Presets](img/export_modal_light.png)
 
 ## Supported Formats
 
+<!-- mdbooklet:avoid-break-start -->
 | Extension | Direction | Implementation | Details |
 |---|---|---|---|
 | `.bvec` | Read & Write | `vec_io` + `std.json` | Pretty-formatted versioned JSON envelope (`format: "blood_vector"`, `version: 1`) preserving full document state losslessly |
@@ -15,8 +17,9 @@ Blood Vector reads and writes open vector and raster formats without external C 
 | `.png` | Write | `vec_render` + `image` | Lossless 8-bit RGBA PNG (supports optional transparent background in `hvector render` and the Export modal) |
 | `.jpg` / `.jpeg` | Write | `vec_render` + `image` | Configurable quality (`1..100`, default `90`) |
 | `.bmp` / `.qoi` | Write | `vec_render` + `image` | Uncompressed BMP and fast lossless QOI |
+<!-- mdbooklet:avoid-break-end -->
 
-In the desktop **Export Artwork** modal (`⌥⇧⌘S`), raster formats support `1x`, `2x`, and `3x` resolution scaling with live output pixel dimensions and an optional **Transparent BG** toggle.
+In the desktop **Export Artwork** modal (`Opt+⇧⌘S`), raster formats support `1x`, `2x`, and `3x` resolution scaling with live output pixel dimensions and an optional **Transparent BG** toggle.
 
 ## Anti-Aliased CPU Rasterizer
 

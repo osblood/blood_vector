@@ -1,10 +1,10 @@
 title    = "Blood Vector Manual"
-subtitle = "Native vector graphics editor and headless CLI in Blood"
+subtitle = "Native vector graphics studio, headless CLI, and OSchema RPC service in Blood"
 author   = "OurWorld Engineering"
 date     = "December 2026"
 template = "clean-eu"
 formats  = ["pdf", "ebook"]
-tags     = ["blood", "vector", "graphics", "hvector"]
+tags     = ["blood", "vector", "graphics", "hvector", "hvector_ui"]
 
 [input]
 sort      = "alphabetical"
