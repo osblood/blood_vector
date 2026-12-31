@@ -1,0 +1,9 @@
+# blood_vector.system — service health
+
+service SystemService {
+  version:     "0.1.0"
+  description: "Liveness and operational health of the blood_vector headless RPC server."
+
+  ping()   -> bool   @auth(public)
+  health() -> Health @readonly
+}

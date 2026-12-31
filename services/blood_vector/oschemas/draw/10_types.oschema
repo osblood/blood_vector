@@ -1,0 +1,180 @@
+# blood_vector.draw — shapes, styling, transforms, Pathfinder booleans, layers, and command execution
+
+ItemSummary = {
+  id:       u64
+  name:     str
+  kind:     str
+  layer_id: u64
+  visible:  bool
+  x:        f64
+  y:        f64
+  width:    f64
+  height:   f64
+}
+
+AddRect = {
+  document_id:   str
+  name?:         str
+  x:             f64
+  y:             f64
+  w:             f64
+  h:             f64
+  rx?:           f64
+  ry?:           f64
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddEllipse = {
+  document_id:   str
+  name?:         str
+  cx:            f64
+  cy:            f64
+  rx:            f64
+  ry?:           f64
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddPolygon = {
+  document_id:   str
+  name?:         str
+  cx:            f64
+  cy:            f64
+  radius:        f64
+  sides?:        u64
+  rotation?:     f64
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddStar = {
+  document_id:   str
+  name?:         str
+  cx:            f64
+  cy:            f64
+  outer_r:       f64
+  inner_r?:      f64
+  points?:       u64
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddLine = {
+  document_id:   str
+  name?:         str
+  x1:            f64
+  y1:            f64
+  x2:            f64
+  y2:            f64
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddPath = {
+  document_id:   str
+  name?:         str
+  d:             str
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+}
+
+AddText = {
+  document_id: str
+  name?:       str
+  x:           f64
+  y:           f64
+  content:     str
+  font_size?:  f64
+  bold?:       bool
+  fill?:       str
+}
+
+ItemDelete = {
+  document_id: str
+  item_id:     u64
+}
+
+BoolKind = "union" | "subtract" | "intersect" | "exclude"
+
+BooleanOp = {
+  document_id: str
+  item_a:      u64
+  item_b:      u64
+  op:          BoolKind
+}
+
+OffsetOp = {
+  document_id: str
+  item_id:     u64
+  delta:       f64
+}
+
+TransformOp = {
+  document_id: str
+  item_id:     u64
+  dx?:         f64
+  dy?:         f64
+  sx?:         f64
+  sy?:         f64
+  rotate_deg?: f64
+}
+
+StyleOp = {
+  document_id:   str
+  item_id:       u64
+  fill?:         str
+  stroke?:       str
+  stroke_width?: f64
+  opacity?:      f64
+}
+
+AlignKind = "left" | "center_x" | "right" | "top" | "center_y" | "bottom"
+
+AlignOp = {
+  document_id: str
+  item_ids:    [u64]
+  mode:        AlignKind
+}
+
+LayerAdd = {
+  document_id: str
+  name?:       str
+}
+
+LayerToggle = {
+  document_id: str
+  layer_id:    u64
+  lock?:       bool  # false=toggle visibility, true=toggle lock
+}
+
+CommandRun = {
+  document_id: str
+  cmd:         str
+  params_json?: str
+}
+
+CommandBatch = {
+  document_id: str
+  batch_json:  str
+}
+
+CommandReply = {
+  ok:        bool
+  message:   str
+  data_json: str
+}
+
+CommandInfo = {
+  id:          str
+  label:       str
+  category:    str
+  shortcut:    str
+  description: str
+  params_doc:  str
+}

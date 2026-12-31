@@ -1,0 +1,9 @@
+# blood_vector.system — health and ping
+
+Health = {
+  version:        str
+  uptime:         u64  # seconds
+  open_documents: u64
+  total_items:    u64
+  commands:       u64
+}

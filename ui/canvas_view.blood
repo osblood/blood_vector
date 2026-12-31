@@ -1,5 +1,5 @@
 /// GPU vector canvas viewport rendering: uploaded RGBA preview + crisp vector/selection/handle overlays.
-namespace hvector
+namespace hvector_ui
 
 priv const INNER_TRI: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
 

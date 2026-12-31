@@ -1,0 +1,9 @@
+# blood_vector.document — failure modes
+
+# io=file unreadable/unwritable | format=invalid document or unsupported extension | not_open=unknown document_id | not_found=layer or item missing | wrong=invalid argument
+FailedKind = "io" | "format" | "not_open" | "not_found" | "wrong"
+
+Failed = {
+  kind:    FailedKind
+  detail?: str
+}

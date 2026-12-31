@@ -1,0 +1,87 @@
+# blood_vector.document — open vector documents, layers, export, and rendering
+
+PresetKind = "empty" | "poster" | "shapes"
+
+ExportFormat = "svg" | "bvec" | "bvecz" | "pdf" | "png" | "jpeg" | "bmp" | "qoi"
+
+LayerInfo = {
+  id:        u64
+  name:      str
+  visible:   bool
+  locked:    bool
+  opacity:   f64
+  color_hex: str
+}
+
+DocumentInfo = {
+  document_id: str
+  title:       str
+  path:        str  # "" when never saved
+  version:     u64  # +1 on every mutating call
+  saved:       bool
+  width:       f64
+  height:      f64
+  artboards:   u64
+  layers:      u64
+  items:       u64
+  can_undo:    bool
+  can_redo:    bool
+}
+
+DocumentCreate = {
+  title?:      str
+  preset?:     PresetKind
+  width?:      f64
+  height?:     f64
+  background?: str  # hex or CSS color
+}
+
+DocumentOpen = {
+  path: str  # .bvec, .bvecz, or .svg
+}
+
+DocumentSave = {
+  document_id: str
+  path?:       str  # save-as path; defaults to the open document path
+}
+
+DocumentExport = {
+  document_id: str
+  path:        str
+  format?:     ExportFormat  # inferred from path extension when omitted
+  width?:      u64
+  height?:     u64
+  scale?:      f64
+  quality?:    u64           # JPEG quality 1..100
+  background?: str
+}
+
+DocumentExported = {
+  path:   str
+  format: str
+  bytes:  u64
+}
+
+DocumentRender = {
+  document_id: str
+  width?:      u64
+  height?:     u64
+  scale?:      f64
+  background?: str
+}
+
+DocumentRendered = {
+  width:      u64
+  height:     u64
+  png_base64: str  # base64-encoded PNG bytes
+  bytes:      u64
+}
+
+DocumentUndo = {
+  document_id: str
+  redo?:       bool
+}
+
+DocumentClose = {
+  document_id: str
+}

@@ -1,0 +1,222 @@
+/// Live implementation of the `blood_vector.document` OSchema RPC domain.
+namespace vector_server.document
+
+priv fn doc_fail(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    rpcbin.declared(0, detail, .Some(std.json.encode(Failed { kind, detail: .Some(detail.clone()) })))
+}
+
+priv fn slot_info(slot: vector_server.DocSlot) -> DocumentInfo {
+    let ab = slot.session.doc.primary_artboard()
+    DocumentInfo {
+        document_id: slot.id.clone()
+        title: slot.session.doc.title.clone()
+        path: slot.path.clone()
+        version: slot.version
+        saved: slot.saved
+        width: ab.width
+        height: ab.height
+        artboards: slot.session.doc.artboards.len()
+        layers: slot.session.doc.layers.len()
+        items: slot.session.doc.items.len()
+        can_undo: slot.session.history.can_undo()
+        can_redo: slot.session.history.can_redo()
+    }
+}
+
+priv fn fmt_tag(f: ExportFormat) -> str {
+    match f {
+        .Svg => "svg"
+        .Bvec => "bvec"
+        .Bvecz => "bvecz"
+        .Pdf => "pdf"
+        .Png => "png"
+        .Jpeg => "jpeg"
+        .Bmp => "bmp"
+        .Qoi => "qoi"
+    }
+}
+
+pub layer DocumentApi.Live(state: std.sync.Mutex<vector_server.WorkspaceState>): DocumentApi needs { rpcbin.Caller, std.sys.Fs } {
+    fn document_create(request: DocumentCreate) -> DocumentInfo fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let doc = match request.preset ?? .Empty {
+            .Poster => vec_doc.Document.demo_poster()
+            .Shapes => vec_doc.Document.demo_shapes()
+            .Empty => {
+                let w = std.f64.max(16.0, request.width ?? 800.0)
+                let h = std.f64.max(16.0, request.height ?? 600.0)
+                vec_doc.Document.new(request.title ?? "Untitled", w, h)
+            }
+        }
+        if request.title is .Some(t) { doc.title = t.clone() }
+        if request.background is .Some(bg_s) {
+            if vec_doc.Color.parse(bg_s) is .Some(c) {
+                if !doc.artboards.is_empty() { doc.artboards[0].background = c }
+            }
+        }
+        state.with() { mut st =>
+            let idx = st.open_slot(doc, "", false)
+            slot_info(st.docs[idx])
+        }
+    }
+
+    fn document_open(request: DocumentOpen) -> DocumentInfo fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let doc = vector_server.load_document(request.path) catch {
+            vec_io.IoError { why } => fail doc_fail(.Io, why)
+        }
+        state.with() { mut st =>
+            let idx = st.open_slot(doc, request.path, true)
+            slot_info(st.docs[idx])
+        }
+    }
+
+    fn document_list() -> std.Vec<DocumentInfo> fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        state.with() { mut st =>
+            let out: Vec<DocumentInfo> = []
+            for slot in st.docs { out.push(slot_info(slot)) }
+            out
+        }
+    }
+
+    fn document_info(document_id: str) -> DocumentInfo fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let found: Option<DocumentInfo> = state.with() { mut st =>
+            if st.find_idx(document_id) is .Some(i) { .Some(slot_info(st.docs[i])) } else { .None }
+        }
+        let .Some(info) = found else { fail doc_fail(.NotOpen, "Document not open: $document_id") }
+        info
+    }
+
+    fn document_layers(document_id: str) -> std.Vec<LayerInfo> fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let found: Option<Vec<LayerInfo>> = state.with() { mut st =>
+            if st.find_idx(document_id) is .Some(i) {
+                let out: Vec<LayerInfo> = []
+                for l in st.docs[i].session.doc.layers {
+                    out.push(LayerInfo {
+                        id: l.id
+                        name: l.name.clone()
+                        visible: l.visible
+                        locked: l.locked
+                        opacity: l.opacity
+                        color_hex: l.color_hex.clone()
+                    })
+                }
+                .Some(out)
+            } else {
+                .None
+            }
+        }
+        let .Some(layers) = found else { fail doc_fail(.NotOpen, "Document not open: $document_id") }
+        layers
+    }
+
+    fn document_save(request: DocumentSave) -> DocumentExported fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let snap: Option<(vec_doc.Document, str)> = state.with() { mut st =>
+            if st.find_idx(request.document_id) is .Some(i) {
+                let target = if request.path is .Some(p) { p.clone() } else { st.docs[i].path.clone() }
+                .Some((st.docs[i].session.doc.clone(), target))
+            } else {
+                .None
+            }
+        }
+        let .Some((doc, path)) = snap else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        if path.trim().is_empty() { fail doc_fail(.Wrong, "No path set for document; pass path in request") }
+        let (fmt, bytes) = vector_server.save_document(doc, path) catch {
+            vec_io.IoError { why } => fail doc_fail(.Io, why)
+        }
+        state.with() { mut st =>
+            if st.find_idx(request.document_id) is .Some(i) {
+                st.docs[i].path = path.clone()
+                st.docs[i].saved = true
+            }
+        }
+        DocumentExported { path, format: fmt, bytes }
+    }
+
+    fn document_export(request: DocumentExport) -> DocumentExported fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let snap: Option<vec_doc.Document> = state.with() { mut st =>
+            if st.find_idx(request.document_id) is .Some(i) { .Some(st.docs[i].session.doc.clone()) } else { .None }
+        }
+        let .Some(doc) = snap else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let fmt_opt: Option<str> = if request.format is .Some(f) { .Some(fmt_tag(f)) } else { .None }
+        let bg: Option<vec_doc.Color> = if request.background is .Some(bs) { vec_doc.Color.parse(bs) } else { .None }
+        let (fmt, bytes) = vector_server.save_document(
+            doc,
+            request.path,
+            fmt_opt,
+            request.width ?? 0,
+            request.height ?? 0,
+            request.scale ?? 1.0,
+            (request.quality ?? 90).to_u32(),
+            bg,
+        ) catch {
+            vec_io.IoError { why } => fail doc_fail(.Io, why)
+        }
+        DocumentExported { path: request.path.clone(), format: fmt, bytes }
+    }
+
+    fn document_export_svg(document_id: str) -> str fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let snap: Option<vec_doc.Document> = state.with() { mut st =>
+            if st.find_idx(document_id) is .Some(i) { .Some(st.docs[i].session.doc.clone()) } else { .None }
+        }
+        let .Some(doc) = snap else { fail doc_fail(.NotOpen, "Document not open: $document_id") }
+        vec_io.export_svg(doc)
+    }
+
+    fn document_render(request: DocumentRender) -> DocumentRendered fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let snap: Option<vec_doc.Document> = state.with() { mut st =>
+            if st.find_idx(request.document_id) is .Some(i) { .Some(st.docs[i].session.doc.clone()) } else { .None }
+        }
+        let .Some(doc) = snap else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let bg: Option<vec_doc.Color> = if request.background is .Some(bs) { vec_doc.Color.parse(bs) } else { .None }
+        let canvas = vec_render.render_document(doc, vec_render.RenderOptions {
+            width: request.width ?? 0
+            height: request.height ?? 0
+            scale: request.scale ?? 1.0
+            background: bg
+        })
+        let png = vec_render.encode_png(canvas) catch { _ => fail doc_fail(.Format, "PNG encoding failed") }
+        let b64 = std.enc.base64_str(png.view_of(), .Standard)
+        DocumentRendered { width: canvas.width, height: canvas.height, png_base64: b64, bytes: png.len() }
+    }
+
+    fn document_undo(request: DocumentUndo) -> DocumentInfo fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let cmd = if request.redo ?? false { "edit.redo" } else { "edit.undo" }
+        let res: Option<(bool, str, DocumentInfo)> = state.with() { mut st =>
+            if st.find_idx(request.document_id) is .Some(i) {
+                let r = st.docs[i].session.execute(cmd)
+                if r.ok {
+                    st.docs[i].version += 1
+                    st.docs[i].saved = false
+                }
+                .Some((r.ok, r.message, slot_info(st.docs[i])))
+            } else {
+                .None
+            }
+        }
+        let .Some((ok, msg, info)) = res else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        if !ok { fail doc_fail(.Wrong, msg) }
+        info
+    }
+
+    fn document_close(request: DocumentClose) -> bool fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        state.with() { mut st =>
+            let .Some(idx) = st.find_idx(request.document_id) else { return false }
+            let next: Vec<vector_server.DocSlot> = []
+            for i in 0..st.docs.len() {
+                if i != idx { next.push(st.docs[i].clone()) }
+            }
+            st.docs = next
+            true
+        }
+    }
+}

@@ -1,0 +1,12 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_vector"
+domain  = "system"
+summary = "Check whether the blood_vector RPC server is running and healthy."
+
+purposes = [
+  "ping blood_vector",
+  "check health and open document count of blood_vector",
+  "inspect blood_vector version and uptime",
+]

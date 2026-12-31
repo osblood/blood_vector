@@ -1,0 +1,145 @@
+/// Shared multi-document in-memory workspace state, authorization, and file I/O helpers for `vector_server`.
+namespace vector_server
+
+pub const NAME: str = "blood_vector"
+pub const VERSION: str = "0.1.0"
+
+/// An open vector document managed by the headless RPC server.
+pub struct DocSlot {
+    pub id: str
+    pub path: str = ""
+    pub version: u64 = 1
+    pub saved: bool = false
+    pub session: vec_engine.Session
+}
+
+/// Multi-document workspace protected by `std.sync.Mutex`.
+pub struct WorkspaceState {
+    pub docs: Vec<DocSlot> = []
+    pub next_doc: u64 = 1
+    pub started_at: u64 = 0
+}
+
+pub fn WorkspaceState.new(started_at: u64 = 0) -> WorkspaceState {
+    WorkspaceState { started_at }
+}
+
+pub fn WorkspaceState.find_idx(st: WorkspaceState, doc_id: str) -> Option<u64> {
+    for i in 0..st.docs.len() {
+        if st.docs[i].id == doc_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn WorkspaceState.open_slot(mut st: WorkspaceState, doc: vec_doc.Document, path: str, saved: bool) -> u64 {
+    let id = "doc_${st.next_doc}"
+    st.next_doc += 1
+    st.docs.push(DocSlot {
+        id
+        path: path.clone()
+        version: 1
+        saved
+        session: vec_engine.Session.new(doc)
+    })
+    st.docs.len() - 1
+}
+
+/// Current monotonic seconds from `std.sys.Clock`.
+pub fn now_secs() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000_000u64
+}
+
+/// Every non-public RPC method checks `rpcbin.Caller.who()`. Rejects anonymous callers.
+pub fn require_caller() -> rpcbin.SessionInfo needs { rpcbin.Caller } fails { rpcbin.Fault } {
+    let who = rpcbin.Caller.who()
+    if !who.box && !who.admin && who.user_key is .None {
+        fail rpcbin.Fault { status: 4, code: -32054, text: "authentication required" }
+    }
+    who
+}
+
+pub fn lower_ext(path: str) -> str {
+    let lower = std.text.ascii_lower_str(path)
+    let dot: Option<u64> = .None
+    let bs = std.bytes.of_str(lower)
+    for i in 0..bs.len() { if bs[i] == '.' { dot = .Some(i) } }
+    if dot is .Some(k) { lower[k..lower.len()].clone() } else { "" }
+}
+
+/// Load a vector document from `.bvec`, `.bvecz`, or `.svg`.
+pub fn load_document(path: str) -> vec_doc.Document needs { std.sys.Fs } fails { vec_io.IoError } {
+    let ext = lower_ext(path)
+    let raw = std.sys.Fs.read(path) catch { _ => fail vec_io.IoError { why: "Cannot read file: $path" } }
+    if ext == ".bvecz" || ext == ".zip" {
+        return vec_io.import_bvecz(raw.view_of())?
+    }
+    let text = std.text.from_utf8(raw) catch { _ => fail vec_io.IoError { why: "File is not UTF-8 text: $path" } }
+    if ext == ".svg" {
+        return vec_io.import_svg(text)?
+    }
+    vec_io.import_bvec_json(text)?
+}
+
+/// Encode a vector document to bytes for the requested format tag (`svg`, `bvec`, `bvecz`, `pdf`, `png`, `jpeg`, `bmp`, `qoi`).
+pub fn encode_document_bytes(
+    doc: vec_doc.Document,
+    fmt: str,
+    width: u64 = 0,
+    height: u64 = 0,
+    scale: f64 = 1.0,
+    quality: u32 = 90,
+    bg: Option<vec_doc.Color> = .None,
+) -> Vec<u8> fails { vec_io.IoError } {
+    match fmt {
+        "svg" => std.bytes.of_str(vec_io.export_svg(doc))
+        "bvec" | "json" => std.bytes.of_str(vec_io.export_bvec_json(doc))
+        "bvecz" | "zip" => vec_io.export_bvecz(doc)?
+        "pdf" => vec_io.export_pdf(doc)
+        "png" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_png(canvas) catch { _ => fail vec_io.IoError { why: "PNG encoding failed" } }
+        }
+        "jpg" | "jpeg" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_jpeg(canvas, quality) catch { _ => fail vec_io.IoError { why: "JPEG encoding failed" } }
+        }
+        "bmp" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_bmp(canvas) catch { _ => fail vec_io.IoError { why: "BMP encoding failed" } }
+        }
+        "qoi" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_qoi(canvas) catch { _ => fail vec_io.IoError { why: "QOI encoding failed" } }
+        }
+        _ => fail vec_io.IoError { why: "Unsupported format: $fmt (supported: bvec, bvecz, svg, pdf, png, jpeg, bmp, qoi)" }
+    }
+}
+
+/// Infer format tag from file extension.
+pub fn format_from_path(path: str) -> str {
+    let ext = lower_ext(path)
+    if ext.starts_with(".") && ext.len() > 1 {
+        let name = ext[1..ext.len()].clone()
+        if name == "jpg" { return "jpeg" }
+        return name
+    }
+    "bvec"
+}
+
+/// Save a document to disk and return the number of bytes written.
+pub fn save_document(
+    doc: vec_doc.Document,
+    path: str,
+    fmt_opt: Option<str> = .None,
+    width: u64 = 0,
+    height: u64 = 0,
+    scale: f64 = 1.0,
+    quality: u32 = 90,
+    bg: Option<vec_doc.Color> = .None,
+) -> (str, u64) needs { std.sys.Fs } fails { vec_io.IoError } {
+    let fmt = (fmt_opt ?? format_from_path(path)).clone()
+    let bytes = encode_document_bytes(doc, fmt, width, height, scale, quality, bg)?
+    let n = bytes.len()
+    std.sys.Fs.write(path, bytes) catch { _ => fail vec_io.IoError { why: "Cannot write output file: $path" } }
+    (fmt, n)
+}

@@ -1,7 +1,8 @@
 Workspace {
     toolchain: "0.0.28"
     members: [
-        "app",
+        "server",
+        "ui",
         // Own libraries (tracked in git, named in lib.own).
         "lib/vec_geom",
         "lib/vec_doc",

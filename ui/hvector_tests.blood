@@ -1,5 +1,5 @@
 /// Hostless PoraUI harness tests for `hvector` desktop workflows (checking both Model and speak()).
-namespace hvector
+namespace hvector_ui
 
 priv fn open_harness(name: str, dark: bool = false) -> poraui.scene.Harness<Model, Msg> {
     let m = scene(name, dark)

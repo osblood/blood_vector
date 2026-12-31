@@ -1,0 +1,14 @@
+O:
+format  = "hero.intent/1"
+level   = "module"
+module  = "blood_vector"
+summary = "Headless vector graphics engine and editor backend for creating, editing, rendering, and converting SVG, PDF, PNG, and native .bvec artwork."
+
+purposes = [
+  "create a vector graphics document or illustration",
+  "draw rectangles, circles, polygons, stars, Bezier paths, and text",
+  "perform Pathfinder boolean operations (union, subtract, intersect, exclude) and path offset",
+  "convert between SVG, PDF, .bvec, .bvecz, and raster PNG/JPEG/BMP/QOI",
+  "render vector artwork to anti-aliased PNG headlessly",
+  "inspect vector layers, artboards, and objects",
+]

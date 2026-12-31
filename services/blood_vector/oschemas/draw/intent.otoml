@@ -1,0 +1,15 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_vector"
+domain  = "draw"
+summary = "Draw vector primitives and Bezier paths, style and transform objects, run Pathfinder booleans, manage layers, and execute engine commands."
+
+purposes = [
+  "add a rectangle, circle, polygon, star, line, path, or text to a vector document",
+  "change fill color, stroke width, or opacity of a shape",
+  "translate, scale, rotate, or align vector items",
+  "unite, subtract, intersect, exclude, or offset vector paths",
+  "add or toggle vector layers",
+  "run an atomic batch of vector commands",
+]

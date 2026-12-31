@@ -1,7 +1,7 @@
-/// `hvector`: native vector graphics editor and headless CLI in Blood (port of VectorCraft).
+/// `hvector_ui`: native GPU PoraUI desktop vector graphics editor in Blood.
 Package {
-    name: "hvector"
-    entry: "hvector.main"
+    name: "hvector_ui"
+    entry: "hvector_ui.main"
     ffi: .Some { value: Ffi { symbols: [] } }
     deps: [
         Dep { name: "vec_geom", source: .Path { path: "../lib/vec_geom" } }

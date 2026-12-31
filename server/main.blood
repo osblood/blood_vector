@@ -1,0 +1,97 @@
+/// `hvector`: headless OSchema binary RPC backend (`--server`) and CLI processor. Zero UI/GPU dependencies.
+namespace vector_server
+
+priv const ABOUT: str = "Headless vector graphics RPC backend and CLI in Blood (port of VectorCraft)"
+
+priv const OWN: str = "
+  --server [NAME]          run the headless binary RPC server on rpc_bin.sock (default: blood_vector)
+  try [NAME]               call a running server over rpc_bin.sock (smoke test)
+  new OUT [--preset ...]   create a new .bvec, .bvecz, .svg, .pdf, or raster file
+  info FILE [--json]       inspect artboards, layers, and items
+  render IN OUT [...]      rasterize vector file to .png, .jpg, .bmp, or .qoi
+  convert IN OUT [...]     convert between .bvec, .bvecz, .svg, .pdf, and raster formats
+  run [--cmd ID ...]       execute unified engine commands headlessly
+  batch SCRIPT.json [...]  run an atomic JSON command batch
+  commands [--json]        list all registered engine commands
+"
+
+priv fn about_info(c: rpcbin.Carried) -> command_line.About {
+    command_line.About {
+        name: NAME
+        version: VERSION
+        line: ABOUT
+        commit: COMMIT
+        own: OWN
+        carried: c.clone()
+    }
+}
+
+priv layer RpcApp(state: std.sync.Mutex<WorkspaceState>): rpcbin.Handler needs { std.sys.Fs, std.sys.Clock } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        provide { rpcbin.Caller.Is(who) } {
+            provide {
+                vector_server.document.DocumentApi.Live(state),
+                vector_server.draw.DrawApi.Live(state),
+                vector_server.system.SystemApi.Live(state),
+            } {
+                rpc_dispatch(index, who, params)?
+            }
+        }
+    }
+
+    fn follow(_index: u64, _who: rpcbin.SessionInfo, _query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } {
+        rpcbin.no_stream()?
+    }
+}
+
+/// Separate function so the Mutex is passed as a `view` parameter into `RpcApp`.
+priv fn serve_loop(
+    server: rpcbin.Server,
+    state: view std.sync.Mutex<WorkspaceState>,
+    bus: rpcbin.Bus,
+    watch: std.sys.SignalWatcher,
+) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } {
+    provide { RpcApp(state) } {
+        rpcbin.serve_until_told(server, bus, watch)
+    }
+}
+
+priv fn serve_as(service_name: str, ab: command_line.About) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    // Open stop_signals before any fork/server threads so SIGTERM/SIGINT cleanly remove rpc_bin.sock.
+    let watch = rpcbin.stop_signals() catch { e => {
+        std.sys.Stdio.eprintln("signals: ${e.kind}")
+        return 1
+    } }
+    let server = rpcbin.Server {
+        path: rpcbin.socket_of(service_name)
+        router: rpcbin.router()
+        service: service_name.clone()
+        version: VERSION
+        commit: ab.commit_bytes()
+        methods: rpc_methods(service_name)
+        carried: ab.carried.clone()
+    }
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    let code = serve_loop(server, state, bus, watch)
+    std.sys.Signals.close(move watch) ?? ()
+    code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
+        let args = std.os.args()
+        let ab = about_info(carried())
+        if command_line.standard(ab, args) is .Some(code) { return code }
+        if dispatch_cli(args) is .Some(code) { return code }
+        if args[0] == "--server" && args.len() <= 2 {
+            let svc = if args.len() == 2 { args[1].clone() } else { NAME }
+            return serve_as(svc, ab)
+        }
+        command_line.wrong_command(NAME)
+    }
+}

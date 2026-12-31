@@ -1,0 +1,368 @@
+/// Live implementation of the `blood_vector.draw` OSchema RPC domain.
+namespace vector_server.draw
+
+priv fn draw_fail(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    rpcbin.declared(0, detail, .Some(std.json.encode(Failed { kind, detail: .Some(detail.clone()) })))
+}
+
+priv fn item_summary(item: vec_doc.Item) -> ItemSummary {
+    let b = item.bounds()
+    ItemSummary {
+        id: item.id
+        name: item.name.clone()
+        kind: item.kind.kind_name()
+        layer_id: item.layer_id
+        visible: item.visible
+        x: if b.is_empty() { 0.0 } else { b.min_x }
+        y: if b.is_empty() { 0.0 } else { b.min_y }
+        width: b.width()
+        height: b.height()
+    }
+}
+
+priv fn make_style(fill_opt: Option<str>, stroke_opt: Option<str>, sw_opt: Option<f64>, def_fill: str, def_stroke: str, def_sw: f64) -> vec_doc.Style {
+    let fill_s = fill_opt ?? def_fill
+    let stroke_s = stroke_opt ?? def_stroke
+    let sw = sw_opt ?? def_sw
+    let fill = if vec_doc.Color.parse(fill_s) is .Some(c) { vec_doc.Paint.Solid { color: c } } else { vec_doc.Paint.None }
+    let stroke: Option<vec_doc.Stroke> = if vec_doc.Color.parse(stroke_s) is .Some(c) && sw > 0.0 {
+        .Some(vec_doc.Stroke.solid(c, sw))
+    } else {
+        .None
+    }
+    vec_doc.Style { fill, stroke }
+}
+
+priv fn add_shape_item(
+    state: std.sync.Mutex<vector_server.WorkspaceState>,
+    doc_id: str,
+    label: str,
+    name_opt: Option<str>,
+    def_prefix: str,
+    move kind: vec_doc.ShapeKind,
+    move style: vec_doc.Style,
+) -> ItemSummary fails { rpcbin.Fault } {
+    let out: Option<ItemSummary> = state.with() { mut st =>
+        let .Some(i) = st.find_idx(doc_id) else { return .None }
+        let snap = st.docs[i].session.doc.clone()
+        st.docs[i].session.history.record(label, snap)
+        let name = name_opt ?? "$def_prefix ${st.docs[i].session.doc.items.len() + 1}"
+        let id = st.docs[i].session.doc.add_item(name, move kind, move style)
+        st.docs[i].session.selected = [id]
+        st.docs[i].version += 1
+        st.docs[i].saved = false
+        if st.docs[i].session.doc.find_item_idx(id) is .Some(ix) {
+            .Some(item_summary(st.docs[i].session.doc.items[ix]))
+        } else {
+            .None
+        }
+    }
+    let .Some(s) = out else { fail draw_fail(.NotOpen, "Document not open: $doc_id") }
+    s
+}
+
+pub layer DrawApi.Live(state: std.sync.Mutex<vector_server.WorkspaceState>): DrawApi needs { rpcbin.Caller } {
+    fn item_list(document_id: str) -> std.Vec<ItemSummary> fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let found: Option<Vec<ItemSummary>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(document_id) else { return .None }
+            let out: Vec<ItemSummary> = []
+            for item in st.docs[i].session.doc.items { out.push(item_summary(item)) }
+            .Some(out)
+        }
+        let .Some(items) = found else { fail draw_fail(.NotOpen, "Document not open: $document_id") }
+        items
+    }
+
+    fn add_rect(request: AddRect) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let rx = request.rx ?? 0.0
+        let ry = request.ry ?? rx
+        let style = make_style(request.fill, request.stroke, request.stroke_width, "#e8573f", "#1e293b", 2.0)
+        add_shape_item(state, request.document_id, "Add Rectangle", request.name, "Rectangle", .Rect { x: request.x, y: request.y, w: std.f64.max(1.0, request.w), h: std.f64.max(1.0, request.h), rx, ry }, move style)?
+    }
+
+    fn add_ellipse(request: AddEllipse) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let rx = std.f64.max(1.0, request.rx)
+        let ry = std.f64.max(1.0, request.ry ?? rx)
+        let style = make_style(request.fill, request.stroke, request.stroke_width, "#14b8a6", "#0f766e", 2.0)
+        add_shape_item(state, request.document_id, "Add Ellipse", request.name, "Ellipse", .Ellipse { cx: request.cx, cy: request.cy, rx, ry }, move style)?
+    }
+
+    fn add_polygon(request: AddPolygon) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let sides = std.num.max(3u64, request.sides ?? 6)
+        let style = make_style(request.fill, request.stroke, request.stroke_width, "#3b82f6", "#1d4ed8", 2.0)
+        add_shape_item(state, request.document_id, "Add Polygon", request.name, "Polygon", .Polygon { cx: request.cx, cy: request.cy, radius: std.f64.max(1.0, request.radius), sides, rotation_deg: request.rotation ?? -90.0 }, move style)?
+    }
+
+    fn add_star(request: AddStar) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let outer_r = std.f64.max(2.0, request.outer_r)
+        let inner_r = std.f64.max(1.0, request.inner_r ?? (outer_r * 0.42))
+        let points = std.num.max(3u64, request.points ?? 5)
+        let style = make_style(request.fill, request.stroke, request.stroke_width, "#ffb347", "#b45309", 2.0)
+        add_shape_item(state, request.document_id, "Add Star", request.name, "Star", .Star { cx: request.cx, cy: request.cy, outer_r, inner_r, points }, move style)?
+    }
+
+    fn add_line(request: AddLine) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let style = make_style(.Some("none"), request.stroke, request.stroke_width, "none", "#1e293b", 3.0)
+        add_shape_item(state, request.document_id, "Add Line", request.name, "Line", .Line { x1: request.x1, y1: request.y1, x2: request.x2, y2: request.y2 }, move style)?
+    }
+
+    fn add_path(request: AddPath) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let path = vec_geom.Path.parse_svg_d(request.d)
+        if path.is_empty() { fail draw_fail(.Wrong, "SVG path d produced no segments") }
+        let style = make_style(request.fill, request.stroke, request.stroke_width, "none", "#7b2d8e", 3.0)
+        add_shape_item(state, request.document_id, "Add Path", request.name, "Path", .Path { path }, move style)?
+    }
+
+    fn add_text(request: AddText) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let style = make_style(request.fill, .Some("none"), .Some(0.0), "#1e293b", "none", 0.0)
+        add_shape_item(state, request.document_id, "Add Text", request.name, "Text", .Text { x: request.x, y: request.y, content: request.content.clone(), font_size: std.f64.max(6.0, request.font_size ?? 32.0), bold: request.bold ?? false }, move style)?
+    }
+
+    fn item_delete(request: ItemDelete) -> bool fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<bool> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let snap = st.docs[i].session.doc.clone()
+            let removed = st.docs[i].session.doc.remove_item(request.item_id)
+            if removed {
+                st.docs[i].session.history.record("Delete Item", snap)
+                st.docs[i].version += 1
+                st.docs[i].saved = false
+            }
+            .Some(removed)
+        }
+        let .Some(removed) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        removed
+    }
+
+    fn item_transform(request: TransformOp) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<Option<ItemSummary>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let .Some(ix) = st.docs[i].session.doc.find_item_idx(request.item_id) else { return .Some(.None) }
+            let snap = st.docs[i].session.doc.clone()
+            st.docs[i].session.history.record("Transform Item", snap)
+            let ctr = st.docs[i].session.doc.items[ix].bounds().center()
+            let tf = vec_geom.Affine.identity()
+            if request.sx is .Some(sx) {
+                let sy = request.sy ?? sx
+                tf = vec_geom.Affine.scale_at(sx, sy, ctr).mul(tf)
+            }
+            if request.rotate_deg is .Some(deg) {
+                tf = vec_geom.Affine.rotate_at(deg, ctr).mul(tf)
+            }
+            let dx = request.dx ?? 0.0
+            let dy = request.dy ?? 0.0
+            if std.f64.abs(dx) > 1.0e-9 || std.f64.abs(dy) > 1.0e-9 {
+                tf = vec_geom.Affine.translate(dx, dy).mul(tf)
+            }
+            st.docs[i].session.doc.items[ix].transform = tf.mul(st.docs[i].session.doc.items[ix].transform)
+            st.docs[i].version += 1
+            st.docs[i].saved = false
+            .Some(.Some(item_summary(st.docs[i].session.doc.items[ix])))
+        }
+        let .Some(inner) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some(sum) = inner else { fail draw_fail(.NotFound, "Item #${request.item_id} not found") }
+        sum
+    }
+
+    fn item_style(request: StyleOp) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<Option<ItemSummary>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let .Some(ix) = st.docs[i].session.doc.find_item_idx(request.item_id) else { return .Some(.None) }
+            let snap = st.docs[i].session.doc.clone()
+            st.docs[i].session.history.record("Style Item", snap)
+            if request.fill is .Some(fs) {
+                if fs == "none" { st.docs[i].session.doc.items[ix].style.fill = .None }
+                else if vec_doc.Color.parse(fs) is .Some(c) { st.docs[i].session.doc.items[ix].style.fill = .Solid { color: c } }
+            }
+            if request.stroke is .Some(ss) {
+                let w = request.stroke_width ?? 2.0
+                if ss == "none" || w <= 0.0 { st.docs[i].session.doc.items[ix].style.stroke = .None }
+                else if vec_doc.Color.parse(ss) is .Some(c) { st.docs[i].session.doc.items[ix].style.stroke = .Some(vec_doc.Stroke.solid(c, w)) }
+            } else if request.stroke_width is .Some(w) {
+                if st.docs[i].session.doc.items[ix].style.stroke is .Some(cur_st) {
+                    let next_st = cur_st.clone()
+                    next_st.width = std.f64.max(0.0, w)
+                    st.docs[i].session.doc.items[ix].style.stroke = .Some(next_st)
+                }
+            }
+            if request.opacity is .Some(op) {
+                st.docs[i].session.doc.items[ix].style.opacity = std.f64.clamp(op, 0.0, 1.0)
+            }
+            st.docs[i].version += 1
+            st.docs[i].saved = false
+            .Some(.Some(item_summary(st.docs[i].session.doc.items[ix])))
+        }
+        let .Some(inner) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some(sum) = inner else { fail draw_fail(.NotFound, "Item #${request.item_id} not found") }
+        sum
+    }
+
+    fn item_align(request: AlignOp) -> u64 fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let mode = match request.mode {
+            .Left => vec_doc.AlignMode.Left
+            .CenterX => vec_doc.AlignMode.CenterX
+            .Right => vec_doc.AlignMode.Right
+            .Top => vec_doc.AlignMode.Top
+            .CenterY => vec_doc.AlignMode.CenterY
+            .Bottom => vec_doc.AlignMode.Bottom
+        }
+        let res: Option<u64> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let snap = st.docs[i].session.doc.clone()
+            let moved = st.docs[i].session.doc.align_items(request.item_ids.view_of(), mode)
+            if moved > 0 {
+                st.docs[i].session.history.record("Align Items", snap)
+                st.docs[i].version += 1
+                st.docs[i].saved = false
+            }
+            .Some(moved)
+        }
+        let .Some(n) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        n
+    }
+
+    fn path_boolean(request: BooleanOp) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let op = match request.op {
+            .Union => vec_geom.BoolOp.Union
+            .Subtract => vec_geom.BoolOp.Subtract
+            .Intersect => vec_geom.BoolOp.Intersect
+            .Exclude => vec_geom.BoolOp.Exclude
+        }
+        let res: Option<Option<ItemSummary>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let snap = st.docs[i].session.doc.clone()
+            if st.docs[i].session.doc.boolean_items(request.item_a, request.item_b, op) is .Some(nid) {
+                st.docs[i].session.history.record("Pathfinder", snap)
+                st.docs[i].session.selected = [nid]
+                st.docs[i].version += 1
+                st.docs[i].saved = false
+                if st.docs[i].session.doc.find_item_idx(nid) is .Some(ix) {
+                    return .Some(.Some(item_summary(st.docs[i].session.doc.items[ix])))
+                }
+            }
+            .Some(.None)
+        }
+        let .Some(inner) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some(sum) = inner else { fail draw_fail(.EmptyResult, "Boolean operation produced an empty path or missing items") }
+        sum
+    }
+
+    fn path_offset(request: OffsetOp) -> ItemSummary fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<Option<ItemSummary>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let .Some(ix) = st.docs[i].session.doc.find_item_idx(request.item_id) else { return .Some(.None) }
+            let snap = st.docs[i].session.doc.clone()
+            st.docs[i].session.history.record("Offset Path", snap)
+            let wp = st.docs[i].session.doc.items[ix].world_path()
+            let off = vec_geom.path_offset(wp, request.delta)
+            st.docs[i].session.doc.items[ix].kind = .Path { path: off }
+            st.docs[i].session.doc.items[ix].transform = vec_geom.Affine.identity()
+            st.docs[i].version += 1
+            st.docs[i].saved = false
+            .Some(.Some(item_summary(st.docs[i].session.doc.items[ix])))
+        }
+        let .Some(inner) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some(sum) = inner else { fail draw_fail(.NotFound, "Item #${request.item_id} not found") }
+        sum
+    }
+
+    fn layer_add(request: LayerAdd) -> u64 fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<u64> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let snap = st.docs[i].session.doc.clone()
+            st.docs[i].session.history.record("Add Layer", snap)
+            let name = request.name ?? "Layer ${st.docs[i].session.doc.layers.len() + 1}"
+            let id = st.docs[i].session.doc.add_layer(name)
+            st.docs[i].version += 1
+            st.docs[i].saved = false
+            .Some(id)
+        }
+        let .Some(id) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        id
+    }
+
+    fn layer_toggle(request: LayerToggle) -> bool fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let is_lock = request.lock ?? false
+        let res: Option<Option<bool>> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let .Some(li) = st.docs[i].session.doc.find_layer_idx(request.layer_id) else { return .Some(.None) }
+            let snap = st.docs[i].session.doc.clone()
+            st.docs[i].session.history.record("Toggle Layer", snap)
+            let next_val = if is_lock {
+                st.docs[i].session.doc.layers[li].locked = !st.docs[i].session.doc.layers[li].locked
+                st.docs[i].session.doc.layers[li].locked
+            } else {
+                st.docs[i].session.doc.layers[li].visible = !st.docs[i].session.doc.layers[li].visible
+                st.docs[i].session.doc.layers[li].visible
+            }
+            st.docs[i].version += 1
+            st.docs[i].saved = false
+            .Some(.Some(next_val))
+        }
+        let .Some(inner) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some(v) = inner else { fail draw_fail(.NotFound, "Layer #${request.layer_id} not found") }
+        v
+    }
+
+    fn command_run(request: CommandRun) -> CommandReply fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<vec_engine.CommandResult> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let r = st.docs[i].session.execute(request.cmd, request.params_json ?? "{}")
+            if r.ok {
+                st.docs[i].version += 1
+                st.docs[i].saved = false
+            }
+            .Some(r)
+        }
+        let .Some(r) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        CommandReply { ok: r.ok, message: r.message, data_json: r.data_json }
+    }
+
+    fn command_batch(request: CommandBatch) -> CommandReply fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let res: Option<vec_engine.CommandResult> = state.with() { mut st =>
+            let .Some(i) = st.find_idx(request.document_id) else { return .None }
+            let r = st.docs[i].session.execute_batch(request.batch_json)
+            if r.ok {
+                st.docs[i].version += 1
+                st.docs[i].saved = false
+            }
+            .Some(r)
+        }
+        let .Some(r) = res else { fail draw_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        CommandReply { ok: r.ok, message: r.message, data_json: r.data_json }
+    }
+
+    fn command_list() -> std.Vec<CommandInfo> fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let out: Vec<CommandInfo> = []
+        for c in vec_engine.list_commands() {
+            out.push(CommandInfo {
+                id: c.id.clone()
+                label: c.label.clone()
+                category: c.category.clone()
+                shortcut: c.shortcut.clone()
+                description: c.description.clone()
+                params_doc: c.params_doc.clone()
+            })
+        }
+        out
+    }
+}

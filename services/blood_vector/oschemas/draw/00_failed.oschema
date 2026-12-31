@@ -1,0 +1,8 @@
+# blood_vector.draw — failure modes
+
+FailedKind = "not_open" | "not_found" | "empty_result" | "wrong"
+
+Failed = {
+  kind:    FailedKind
+  detail?: str
+}

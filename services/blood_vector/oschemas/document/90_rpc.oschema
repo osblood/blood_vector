@@ -1,0 +1,19 @@
+# blood_vector.document — lifecycle, persistence, SVG/PDF export, and raster rendering RPC
+
+service DocumentService {
+  version:     "0.1.0"
+  description: "Create, open, inspect, save, export, render, undo/redo, and close vector documents headlessly."
+  auth:        enforced
+
+  document_create(request: DocumentCreate) -> DocumentInfo     error: Failed @auth("vector.document")
+  document_open(request: DocumentOpen)     -> DocumentInfo     error: Failed @auth("vector.document")
+  document_list()                          -> [DocumentInfo]   error: Failed @auth("vector.document") @readonly
+  document_info(document_id: str)          -> DocumentInfo     error: Failed @auth("vector.document") @readonly
+  document_layers(document_id: str)        -> [LayerInfo]      error: Failed @auth("vector.document") @readonly
+  document_save(request: DocumentSave)     -> DocumentExported error: Failed @auth("vector.document")
+  document_export(request: DocumentExport) -> DocumentExported error: Failed @auth("vector.document")
+  document_export_svg(document_id: str)    -> str              error: Failed @auth("vector.document") @readonly
+  document_render(request: DocumentRender) -> DocumentRendered error: Failed @auth("vector.document") @readonly
+  document_undo(request: DocumentUndo)     -> DocumentInfo     error: Failed @auth("vector.document")
+  document_close(request: DocumentClose)   -> bool             error: Failed @auth("vector.document")
+}

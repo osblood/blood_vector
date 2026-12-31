@@ -1,0 +1,142 @@
+/// Direct in-process RPC domain tests for `DocumentApi.Live`, `DrawApi.Live`, and `SystemApi.Live`.
+namespace vector_server
+
+priv fn box_caller() -> rpcbin.SessionInfo {
+    rpcbin.SessionInfo {
+        rpc_session: rpcbin.Bin { bytes: [] }
+        box: true
+        admin: true
+        ends_at: rpcbin.Time { secs: 0 }
+    }
+}
+
+priv fn anon_caller() -> rpcbin.SessionInfo {
+    rpcbin.SessionInfo {
+        rpc_session: rpcbin.Bin { bytes: [] }
+        anonymous: true
+        ends_at: rpcbin.Time { secs: 0 }
+    }
+}
+
+priv fn run_full_rpc_flow(state: std.sync.Mutex<WorkspaceState>) needs { std.sys.Host } fails { rpcbin.Fault } {
+    provide {
+        rpcbin.Caller.Is(box_caller()),
+        vector_server.document.DocumentApi.Live(state),
+        vector_server.draw.DrawApi.Live(state),
+        vector_server.system.SystemApi.Live(state),
+    } {
+        assert vector_server.system.SystemApi.ping()?
+        let h0 = vector_server.system.SystemApi.health()?
+        assert h0.version == VERSION && h0.open_documents == 0 && h0.commands >= 30
+
+        // Create document
+        let doc = vector_server.document.DocumentApi.document_create(vector_server.document.DocumentCreate {
+            title: .Some("RPC Test Canvas")
+            width: .Some(400.0)
+            height: .Some(300.0)
+        })?
+        assert doc.title == "RPC Test Canvas" && doc.width == 400.0 && doc.items == 0
+
+        // Draw shapes & text
+        let r1 = vector_server.draw.DrawApi.add_rect(vector_server.draw.AddRect {
+            document_id: doc.document_id.clone()
+            x: 20.0, y: 20.0, w: 120.0, h: 120.0
+            fill: .Some("#e8573f")
+        })?
+        let r2 = vector_server.draw.DrawApi.add_rect(vector_server.draw.AddRect {
+            document_id: doc.document_id.clone()
+            x: 80.0, y: 20.0, w: 120.0, h: 120.0
+            fill: .Some("#14b8a6")
+        })?
+        let _ = vector_server.draw.DrawApi.add_text(vector_server.draw.AddText {
+            document_id: doc.document_id.clone()
+            x: 40.0, y: 220.0, content: "HEADLESS", font_size: .Some(28.0)
+        })?
+        assert vector_server.draw.DrawApi.item_list(doc.document_id)?.len() == 3
+
+        // Pathfinder boolean subtract on r1 and r2
+        let sub = vector_server.draw.DrawApi.path_boolean(vector_server.draw.BooleanOp {
+            document_id: doc.document_id.clone()
+            item_a: r1.id, item_b: r2.id, op: .Subtract
+        })?
+        assert sub.kind == "Path"
+        assert vector_server.draw.DrawApi.item_list(doc.document_id)?.len() == 2
+
+        // Style & transform
+        let styled = vector_server.draw.DrawApi.item_style(vector_server.draw.StyleOp {
+            document_id: doc.document_id.clone()
+            item_id: sub.id, fill: .Some("#3b82f6"), opacity: .Some(0.85)
+        })?
+        assert styled.id == sub.id
+        let moved = vector_server.draw.DrawApi.item_transform(vector_server.draw.TransformOp {
+            document_id: doc.document_id.clone()
+            item_id: sub.id, dx: .Some(15.0), dy: .Some(10.0)
+        })?
+        assert moved.x > r1.x
+
+        // Layer management
+        let layer_id = vector_server.draw.DrawApi.layer_add(vector_server.draw.LayerAdd {
+            document_id: doc.document_id.clone(), name: .Some("Overlay")
+        })?
+        assert vector_server.document.DocumentApi.document_layers(doc.document_id)?.len() == 2
+        assert !vector_server.draw.DrawApi.layer_toggle(vector_server.draw.LayerToggle {
+            document_id: doc.document_id.clone(), layer_id
+        })?
+
+        // Export SVG and render base64 PNG headlessly
+        let svg = vector_server.document.DocumentApi.document_export_svg(doc.document_id)?
+        assert svg.contains("<svg ") && svg.contains("HEADLESS")
+        let rendered = vector_server.document.DocumentApi.document_render(vector_server.document.DocumentRender {
+            document_id: doc.document_id.clone(), width: .Some(100), height: .Some(75)
+        })?
+        assert rendered.width == 100 && rendered.height == 75 && rendered.bytes > 100 && !rendered.png_base64.is_empty()
+
+        // Undo & health check
+        let after_undo = vector_server.document.DocumentApi.document_undo(vector_server.document.DocumentUndo {
+            document_id: doc.document_id.clone()
+        })?
+        assert after_undo.can_redo
+        let h1 = vector_server.system.SystemApi.health()?
+        assert h1.open_documents == 1 && h1.total_items == 2
+
+        // Close document
+        assert vector_server.document.DocumentApi.document_close(vector_server.document.DocumentClose {
+            document_id: doc.document_id
+        })?
+        assert vector_server.document.DocumentApi.document_list()?.len() == 0
+    }
+}
+
+priv fn run_anon_check(state: std.sync.Mutex<WorkspaceState>) needs { std.sys.Host } {
+    provide {
+        rpcbin.Caller.Is(anon_caller()),
+        vector_server.document.DocumentApi.Live(state),
+        vector_server.system.SystemApi.Live(state),
+    } {
+        // ping is @auth(public), must succeed
+        let ok = (try vector_server.system.SystemApi.ping()).ok() ?? false
+        assert ok
+        // document_list requires authentication, must fail with 403
+        let refused = false
+        try { let _ = vector_server.document.DocumentApi.document_list()? } catch {
+            rpcbin.Fault { status, .. } => refused = status == 4
+        }
+        assert refused
+    }
+}
+
+test "oschema rpc domains create, draw, boolean, render, undo, and close headlessly" {
+    provide { std.sys.Host } {
+        let state = std.sync.Mutex.new(WorkspaceState.new(0))
+        defer { let _ = std.sync.Mutex.into_inner(move state) }
+        run_full_rpc_flow(state)?
+    }
+}
+
+test "oschema rpc allows public ping and rejects unauthenticated document calls" {
+    provide { std.sys.Host } {
+        let state = std.sync.Mutex.new(WorkspaceState.new(0))
+        defer { let _ = std.sync.Mutex.into_inner(move state) }
+        run_anon_check(state)
+    }
+}

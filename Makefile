@@ -1,79 +1,119 @@
-# blood_vector: native vector graphics editor & CLI in Blood (port of VectorCraft)
+# Standard Makefile for a Hero service in Blood, version 7. `make` shows what it can do.
+#
+# This file is THE SAME in every Blood repo: do not change it here. What is special for this repo
+# goes in repo.mk. Source: skill blood_makefile, blood_skills. The targets have the names of the
+# Hero one (skill one_binary_makefile); that one builds with lab and cargo, which cannot build Blood.
+
 .DEFAULT_GOAL := help
-BLOOD    ?= $(HOME)/.local/blood/blood
+-include repo.mk
+# The shared libraries, from ../blood_lib into lib/: libs, libs-check, libs-pushed (skill blood_lib).
+include lib.mk
+
+# --- what this repo is (repo.mk may set these) -------------------------------
+# NAME: the service. PKG: its Blood package. DIR: the folder of that package.
+# CONTRACT: the folder in services/, when the service has the contract of a Rust one with another name.
+NAME     ?= $(notdir $(patsubst %/,%,$(firstword $(wildcard services/*/))))
+DIR      ?= server
+PKG      ?= $(shell sed -n 's/^ *name: "\([^"]*\)".*/\1/p' $(DIR)/package.blood | head -1)
+ROOT     ?= $(PKG)
+CONTRACT ?= $(NAME)
+SCHEMAS  ?= services/$(CONTRACT)/oschemas
+INTEGRATION_CMD ?= $(if $(wildcard integration_test/run.sh),integration_test/run.sh,echo "$(NAME) has no integration_test/run.sh")
+COMPAT_CMD      ?= $(if $(wildcard compatibility_test/run.sh),compatibility_test/run.sh,echo "$(NAME) has no compatibility_test/run.sh")
+
+# --- what the caller may choose ----------------------------------------------
+FILTER ?=
+LINES  ?= 100
+M      ?=
+
+# With $(BLOOD), its full path: the make of macOS (3.81) looks for a plain name in the PATH it began with.
+BLOOD   ?= $(or $(shell command -v blood),$(HOME)/.local/blood/blood)
 export PATH := $(dir $(BLOOD)):$(PATH)
 ifeq ($(shell command -v clang >/dev/null 2>&1 || echo no),no)
   ifneq ($(wildcard $(HOME)/.local/blood-ui/bin/ui-clang),)
     export BLOOD_CC ?= $(HOME)/.local/blood-ui/bin/ui-clang
   endif
 endif
+BIN     := $(or $(PATH_BIN),$(HOME)/hero/bin)
+OSCHEMA_REPO ?= $(HOME)/hero/code/blood_oschema
+OSCHEMA := $(OSCHEMA_REPO)/target/bin/oschema
+# The commit goes in only when all is committed: another name would be a lie.
+COMMIT  := $(shell [ -z "$$(git status --porcelain 2>/dev/null)" ] && git rev-parse HEAD 2>/dev/null)
 
-include lib.mk
+.PHONY: help gen gen-check stamp build release install lint check test test-integration \
+        test-compat test-all run run-fg start stop restart status logs info push
 
-NAME     := hvector
-PROGRAM  := $(CURDIR)/target/$(NAME)
-BIN      := $(or $(PATH_BIN),$(HOME)/hero/bin)
-UI_HOME  ?= $(HOME)/.local/blood-ui
-M        ?=
-OWN_LIBS := $(addprefix lib/,$(shell cat lib.own))
-OWN      := $(OWN_LIBS) app
-
-.PHONY: help build install check lint test snap docs-check docs-build run push
-
-help: ## Show available targets
-	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
+help: ## Show this list
+	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml 2>/dev/null | head -1)"
 	@awk 'BEGIN {FS = ":.*## "} \
 	  /^##@ / {printf "\n%s\n", substr($$0, 5)} \
 	  /^[a-z][a-z0-9-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@echo ""
+	@echo "Options: FILTER=<test>  LINES=<n>  M='<message>'"
 
 ##@ Build
-build: libs ## Build the native Blood Vector binary (hvector)
-	@[ -e package.lock ] || $(BLOOD) pkg lock
-	@mkdir -p target
-	@$(BLOOD_LIB)/scripts/build_window.py hvector.main $(PROGRAM).new && mv -f $(PROGRAM).new $(PROGRAM)
+gen: libs stamp ## Write gen/ from the oschemas; says what you have to add
+	@$(MAKE) --no-print-directory -C $(OSCHEMA_REPO) generator >/dev/null
+	@$(OSCHEMA) gen $(SCHEMAS) $(CONTRACT) $(DIR) $(PKG)
+	@# All of services/CONTRACT goes in the program, when package.blood asks for it (skill blood_one_binary).
+	@! grep -qs hero_carried $(DIR)/package.blood || $(OSCHEMA) meta services/$(CONTRACT) $(CONTRACT) $(DIR) $(PKG) "$(COMMIT)"
 
-install: build ## Build and install hvector into ~/hero/bin
-	@mkdir -p $(BIN)
-	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
+stamp:
+	@mkdir -p target
+	@printf '/// Written by make: empty when something was not committed.\nnamespace $(PKG)\n\npub const COMMIT: str = "$(COMMIT)"\n' > target/stamp.new
+	@cmp -s target/stamp.new $(DIR)/stamp.blood || cp target/stamp.new $(DIR)/stamp.blood
+
+build: gen ## The one binary, for debug: builds fast
+	@$(BLOOD) build --dev $(ROOT).main -o target/$(NAME)
+
+release: gen ## The one binary, optimized
+	@$(BLOOD) build $(ROOT).main -o target/$(NAME)
+
+install: release ## Build and put it in ~/hero/bin
+	@# A new file, then a rename: macOS stops a program whose file is written over while it runs.
+	@mkdir -p $(BIN) && cp target/$(NAME) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
 
 ##@ Check and test
-lint: libs ## Lint all own libraries and the app
-	@for p in $(OWN); do $(BLOOD) lint $$p || exit 1; done
+gen-check: libs ## Fails when gen/ or lib/ is not what it was made from
+	@$(OSCHEMA) check $(SCHEMAS) $(CONTRACT) $(DIR) $(PKG)
+	@$(MAKE) --no-print-directory libs-check
 
-test: libs ## Run unit tests and hostless UI harness tests
-	@for p in $(OWN_LIBS); do $(BLOOD) test --guard $$p || exit 1; done
-	@if [ "$$(uname -s)" = Darwin ]; then \
-	  $(BLOOD) test --guard app; \
-	else \
-	  $(MAKE) --no-print-directory build && \
-	  (cd "target/window-$$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)" && $(BLOOD) test --guard hvector); \
-	fi
+lint: gen ## What the linter says of our own code
+	@out=$$(blood lint 2>&1 | grep -E "lint\[" | grep -vE "^(lib/|.*/gen/)" || true); [ -z "$$out" ] || { echo "$$out"; exit 1; }
 
-check: libs ## Type-check, lint, and test all packages
-	@$(BLOOD) --all-errors check
-	@$(MAKE) --no-print-directory lint
-	@$(MAKE) --no-print-directory test
+check: gen gen-check lint test ## What must be good before a push
+	@$(BLOOD) check
 
-##@ Visual & Docs
-snap: build ## Capture headless PNG screenshots of key editor scenes
-	@mkdir -p target/snaps
-	@for s in empty canvas shapes dark; do \
-	  th=light; if [ "$$s" = "dark" ]; then th=dark; fi; \
-	  $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene $$s --theme $$th --size 1280x800 --snap target/snaps/$${s}.png || exit 1; \
-	done
-	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene canvas --theme dark --size 1280x800 --snap target/snaps/canvas_dark.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty.png", "target/snaps/canvas.png", "target/snaps/shapes.png", "target/snaps/dark.png", "target/snaps/canvas_dark.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
+test: gen ## Unit tests: they need no running service
+	@$(BLOOD) test $(if $(FILTER),-k "$(FILTER)")
 
-docs-check: ## Validate manual chapter ordering with hdocs
-	@hdocs check docs/blood_vector_manual
+test-integration: ## Against the service that runs here (first: make run)
+	@$(INTEGRATION_CMD)
 
-docs-build: ## Strictly build the manual with hdocs
-	@hdocs build docs/blood_vector_manual --strict
+test-compat: ## Blood and Rust: the same answers
+	@$(COMPAT_CMD)
+
+test-all: check test-integration test-compat ## All of them
 
 ##@ Run
-run: build ## Build and launch Blood Vector
-	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM)
+run: install ## Build, install and restart it
+	@$(BIN)/$(NAME) --restart
+
+run-fg: ## Run the installed binary here, in the foreground (first: make stop)
+	@$(BIN)/$(NAME) --server
+
+start: ## Start it, through hero_proc
+stop: ## Stop it
+restart: ## Stop and start it
+status: ## Does it run?
+info: ## What the installed binary says it is
+start stop restart status info:
+	@$(BIN)/$(NAME) --$@
+
+logs: ## The last LINES lines
+	@$(BIN)/$(NAME) --logs -n $(LINES)
 
 ##@ Repo
-push: check libs-pushed ## Commit and push via lab
-	@lab repo push . -m "$(or $(M),Update blood_vector)"
+push: libs ## Commit all and push this branch: make push M='why'. Push blood_lib first
+	$(if $(M),@$(MAKE) --no-print-directory libs-pushed)
+	$(if $(M),lab repo push -m "$(M)" --no-dependents,$(error say why: make push M='...'))

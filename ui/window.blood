@@ -1,5 +1,5 @@
 /// Native GPU PoraUI Vector Editor window (`Model`, `Msg`, `draw`, `on`, and named capture scenes).
-namespace hvector
+namespace hvector_ui
 
 pub const SCENES: [str; 4] = ["empty", "canvas", "shapes", "dark"]
 

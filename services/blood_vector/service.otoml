@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "blood_vector"
+title       = "Blood Vector"
+line        = "Native vector graphics engine and headless RPC backend in Blood"
+description = "Creates, opens, edits, renders, converts, and exports vector graphics documents (SVG, PDF, PNG, JPEG, BMP, QOI, .bvec, .bvecz) with Pathfinder booleans, gradients, layers, and undo/redo history."
+status      = "construction"
+tags        = ["vector", "graphics", "svg", "pdf"]
+
+[[programs]]
+name = "hvector"
+kind = "daemon"
+dir  = "server"
+line = "The headless binary RPC server (--server) and vector command-line processor."
+
+[run]
+args = ["--server"]

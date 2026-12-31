@@ -1,0 +1,24 @@
+/// Live implementation of the `blood_vector.system` OSchema RPC domain.
+namespace vector_server.system
+
+pub layer SystemApi.Live(state: std.sync.Mutex<vector_server.WorkspaceState>): SystemApi needs { rpcbin.Caller, std.sys.Clock } {
+    fn ping() -> bool fails { rpcbin.Fault } { true }
+
+    fn health() -> Health fails { rpcbin.Fault } {
+        let _ = vector_server.require_caller()?
+        let now = vector_server.now_secs()
+        let (started, open_docs, total_items) = state.with() { mut st =>
+            let items: u64 = 0
+            for slot in st.docs { items += slot.session.doc.items.len() }
+            (st.started_at, st.docs.len(), items)
+        }
+        let uptime = if now >= started { now - started } else { 0u64 }
+        Health {
+            version: vector_server.VERSION
+            uptime
+            open_documents: open_docs
+            total_items
+            commands: vec_engine.list_commands().len()
+        }
+    }
+}

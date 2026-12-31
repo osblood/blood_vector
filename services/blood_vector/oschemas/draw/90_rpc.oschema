@@ -1,0 +1,27 @@
+# blood_vector.draw — drawing, styling, transforms, Pathfinder, layers, and command execution RPC
+
+service DrawService {
+  version:     "0.1.0"
+  description: "Add shapes, Bezier paths, and text; apply transforms, styles, alignment, Pathfinder booleans, layer controls, and JSON commands."
+  auth:        enforced
+
+  item_list(document_id: str)                 -> [ItemSummary] error: Failed @auth("vector.draw") @readonly
+  add_rect(request: AddRect)                  -> ItemSummary   error: Failed @auth("vector.draw")
+  add_ellipse(request: AddEllipse)            -> ItemSummary   error: Failed @auth("vector.draw")
+  add_polygon(request: AddPolygon)            -> ItemSummary   error: Failed @auth("vector.draw")
+  add_star(request: AddStar)                  -> ItemSummary   error: Failed @auth("vector.draw")
+  add_line(request: AddLine)                  -> ItemSummary   error: Failed @auth("vector.draw")
+  add_path(request: AddPath)                  -> ItemSummary   error: Failed @auth("vector.draw")
+  add_text(request: AddText)                  -> ItemSummary   error: Failed @auth("vector.draw")
+  item_delete(request: ItemDelete)            -> bool          error: Failed @auth("vector.draw")
+  item_transform(request: TransformOp)        -> ItemSummary   error: Failed @auth("vector.draw")
+  item_style(request: StyleOp)                -> ItemSummary   error: Failed @auth("vector.draw")
+  item_align(request: AlignOp)                -> u64           error: Failed @auth("vector.draw")
+  path_boolean(request: BooleanOp)            -> ItemSummary   error: Failed @auth("vector.draw")
+  path_offset(request: OffsetOp)              -> ItemSummary   error: Failed @auth("vector.draw")
+  layer_add(request: LayerAdd)                -> u64           error: Failed @auth("vector.draw")
+  layer_toggle(request: LayerToggle)          -> bool          error: Failed @auth("vector.draw")
+  command_run(request: CommandRun)            -> CommandReply  error: Failed @auth("vector.draw")
+  command_batch(request: CommandBatch)        -> CommandReply  error: Failed @auth("vector.draw")
+  command_list()                              -> [CommandInfo] error: Failed @auth("vector.draw") @readonly
+}

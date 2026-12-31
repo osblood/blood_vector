@@ -1,0 +1,15 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_vector"
+domain  = "document"
+summary = "Create, open, inspect, save, export (SVG/PDF/.bvec/.bvecz/PNG), render, and undo/redo vector documents."
+
+purposes = [
+  "create a new blank or poster vector document",
+  "open an existing SVG or .bvec file",
+  "list open vector documents and their artboard dimensions",
+  "export a vector illustration to SVG, PDF, or PNG",
+  "render an open vector document as a base64 PNG preview",
+  "undo or redo edits on a vector document",
+]
