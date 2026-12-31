@@ -41,3 +41,43 @@ test "batch executes multiple commands as one undo step and rolls back on failur
     let fb = s.execute_batch(bad)
     assert !fb.ok && s.doc.items.len() == 0
 }
+
+test "extended vector operations: flip, distribute, group, gradient, stroke style, path ops" {
+    let s = Session.empty()
+    let _ = s.execute("draw.rect", "{\"x\":10,\"y\":20,\"w\":40,\"h\":40}")
+    let id1 = s.selected[0]
+    let _ = s.execute("draw.rect", "{\"x\":80,\"y\":20,\"w\":40,\"h\":40}")
+    let id2 = s.selected[0]
+    let _ = s.execute("draw.rect", "{\"x\":310,\"y\":20,\"w\":40,\"h\":40}")
+    let id3 = s.selected[0]
+
+    // Distribute horizontally evenly
+    s.selected = [id1, id2, id3]
+    let rd = s.execute("arrange.distribute_h")
+    assert rd.ok
+    if s.doc.find_item_idx(id2) is .Some(i2) {
+        let cx2 = s.doc.items[i2].bounds().center().x
+        assert std.f64.abs(cx2 - 180.0) < 1.0
+    } else {
+        assert false
+    }
+
+    // Flip, gradient, stroke style, blend mode, path ops
+    s.selected = [id1]
+    assert s.execute("transform.flip_h").ok
+    assert s.execute("transform.flip_v").ok
+    assert s.execute("style.set_gradient", "{\"kind\":\"linear\",\"from\":\"#ff5e62\",\"to\":\"#3b82f6\"}").ok
+    assert s.execute("style.set_stroke_style", "{\"cap\":\"round\",\"join\":\"bevel\",\"dashed\":true}").ok
+    assert s.execute("style.set_blend", "{\"mode\":\"multiply\"}").ok
+    assert s.execute("path.convert_to_path").ok
+    assert s.execute("path.reverse").ok
+    assert s.execute("path.simplify", "{\"eps\":1.0}").ok
+    assert s.execute("path.outline_stroke").ok
+
+    // Group & Ungroup
+    s.selected = [id2, id3]
+    assert s.execute("object.group").ok
+    assert s.selected.len() == 1
+    assert s.execute("object.ungroup").ok
+    assert s.selected.len() == 2
+}

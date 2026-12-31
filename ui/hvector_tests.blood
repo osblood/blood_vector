@@ -1,75 +1,100 @@
-/// Hostless PoraUI harness tests for `hvector` desktop workflows (checking both Model and speak()).
+/// Hostless PoraUI harness tests for PoraUI-first `hvector_ui` studio workflows (checking Model + speak()).
 namespace hvector_ui
 
-priv fn open_harness(name: str, dark: bool = false) -> poraui.scene.Harness<Model, Msg> {
+priv fn open_harness(name: str, dark: bool = true) -> poraui.scene.Harness<Model, Msg> {
     let m = scene(name, dark)
     let h = poraui.scene.Harness.open<Model, Msg>(m, 1280.0, 800.0, dark)
     h.redraw()
     move h
 }
 
-test "tool rail switches active tool and updates status bar text" {
-    let h = open_harness("empty", false)
+test "tool rail switches active tool and updates status bar chip" {
+    let h = open_harness("empty", true)
     assert h.model.session.active_tool == .Select
-    assert h.speak("page/shell/statusbar/st_row/tool_lbl").contains("Select")
-    assert h.click("page/shell/workspace/tool_rail/tool_2")
+    assert h.speak("root_stack/studio_page/shell/status_bar/st_tool").contains("Select")
+    assert h.click("root_stack/studio_page/shell/workspace/tool_rail/tool_rect/action")
     h.redraw()
     assert h.model.session.active_tool == .Rect
-    assert h.speak("page/shell/statusbar/st_row/tool_lbl").contains("Rectangle")
+    assert h.speak("root_stack/studio_page/shell/status_bar/st_tool").contains("Rectangle")
 }
 
-test "adding shapes updates document, inspector, and undo/redo restores state" {
-    let h = open_harness("empty", false)
+test "quick insert adds shapes, marks dirty, and undo/redo restores state" {
+    let h = open_harness("empty", true)
     assert h.model.session.doc.items.len() == 0
-    assert h.click("page/shell/workspace/right_dock/insp_scroll/quick_add/qa_r1/ins_rect")
+    assert !h.model.dirty
+
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_create/create_r1/ins_rect/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 1
-    assert h.speak("page/shell/statusbar/st_row/ab_info").contains("1 objects")
+    assert h.model.dirty
+    assert h.speak("root_stack/studio_page/shell/status_bar/st_cnt").contains("1 objects")
 
-    assert h.click("page/shell/workspace/right_dock/insp_scroll/quick_add/qa_r1/ins_star")
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_create/create_r1/ins_star/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 2
 
     // Undo reverts star
-    assert h.click("page/shell/topbar/bar_row/undo")
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_undo/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 1
-    assert h.speak("page/shell/statusbar/st_row/status_msg").contains("Undid")
+    assert h.speak("root_stack/studio_page/shell/status_bar/st_msg").contains("Undid")
 
-    // Redo brings star back
-    assert h.click("page/shell/topbar/bar_row/redo")
+    // Redo restores star
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_redo/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 2
 }
 
-test "layers panel adds layer and toggles layer visibility" {
-    let h = open_harness("canvas", false)
+test "layers tab adds layer and toggles visibility" {
+    let h = open_harness("canvas", true)
     let init_layers = h.model.session.doc.layers.len()
-    // Switch to Layers tab in right dock
-    h.model.right_tab = 1
+    // Click Layers tab (index 1 in poraui.tabs)
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#1")
     h.redraw()
-    assert h.speak("page/shell/workspace/right_dock/layers_panel/layers_hdr/lbl").contains("Layers")
-    assert h.click("page/shell/workspace/right_dock/layers_panel/layers_hdr/add_layer")
+    assert h.model.right_tab == 1
+    assert h.speak("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/lay_lbl").contains("Layers")
+
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/add_layer/action")
     h.redraw()
     assert h.model.session.doc.layers.len() == init_layers + 1
+
     let first_id = h.model.session.doc.layers[0].id
     assert h.model.session.doc.layers[0].visible
-    assert h.click("page/shell/workspace/right_dock/layers_panel/layer_$first_id/lrow/vis")
+    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/layer_$first_id/vis_$first_id/action")
     h.redraw()
     assert !h.model.session.doc.layers[0].visible
 }
 
-test "theme switch and grid toggle update model and accessible button labels" {
-    let h = open_harness("shapes", false)
-    assert !h.model.dark
-    assert h.speak("page/shell/topbar/bar_row/theme_btn/action").contains("Dark")
-    assert h.click("page/shell/topbar/bar_row/theme_btn")
-    h.redraw()
+test "file modals (New Document & Export As), Command Palette, and Theme toggle work end-to-end" {
+    let h = open_harness("shapes", true)
     assert h.model.dark
-    assert h.speak("page/shell/topbar/bar_row/theme_btn/action").contains("Light")
-
-    assert h.model.session.show_grid
-    assert h.click("page/shell/topbar/bar_row/grid_btn")
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_theme/action")
     h.redraw()
-    assert !h.model.session.show_grid
+    assert !h.model.dark
+
+    // Open New Document modal and create a new tab
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_new/action")
+    let _ = h.settle(240)
+    assert h.model.modal == .NewDoc
+    assert h.click("root_stack/new_doc_modal/place/panel/actions/create/action")
+    let _ = h.settle(240)
+    assert h.model.modal == .None
+    assert h.model.tabs.len() == 2
+
+    // Open Export As modal, switch to SVG, confirm export queues IoJob
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_export/action")
+    let _ = h.settle(240)
+    assert h.model.modal == .ExportFile
+    assert h.click("root_stack/export_modal/place/panel/exp_fmt_field/fmt_row/efmt_SVG")
+    h.redraw()
+    assert h.model.export_format == .Svg
+    assert h.click("root_stack/export_modal/place/panel/actions/export_btn/action")
+    let _ = h.settle(240)
+    assert h.model.modal == .None
+    assert h.model.pending_io is .Some(.Export { format: .Svg, .. })
+
+    // Open Command Palette
+    assert h.click("root_stack/studio_page/shell/top_bar/btn_cmd/action")
+    let _ = h.settle(240)
+    assert h.model.palette.overlay.open
 }

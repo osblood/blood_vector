@@ -386,6 +386,32 @@ pub fn Path.hit_stroke(p: Path, pt: Pt, stroke_width: f64) -> bool {
     p.distance_to_point(pt, 0.5) <= std.f64.max(stroke_width * 0.5, 2.0)
 }
 
+/// Reverse the winding / segment direction of every subpath.
+pub fn Path.reverse(p: Path) -> Path {
+    let out = Path.new()
+    for poly in p.flatten(0.25) {
+        let n = poly.pts.len()
+        if n == 0 { continue }
+        let rev: Vec<Pt> = []
+        for i in 0..n { rev.push(poly.pts[n - 1 - i]) }
+        out.append(Path.from_polyline(Polyline { pts: rev, closed: poly.closed }))
+    }
+    out
+}
+
+/// Simplify every subpath using Ramer-Douglas-Peucker polyline simplification.
+pub fn Path.simplify(p: Path, eps: f64 = 1.5, tol: f64 = 0.25) -> Path {
+    let out = Path.new()
+    let e = std.f64.max(0.05, eps)
+    for poly in p.flatten(tol) {
+        let simp = simplify_polyline(poly.pts.view_of(), e)
+        if !simp.is_empty() {
+            out.append(Path.from_polyline(Polyline { pts: simp, closed: poly.closed }))
+        }
+    }
+    out
+}
+
 @derive(Copy, Eq)
 pub struct ArcFlags {
     pub large_arc: bool = false

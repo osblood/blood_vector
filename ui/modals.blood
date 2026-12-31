@@ -1,0 +1,300 @@
+/// PoraUI-first file management dialogs (New Document, Open, Save/Save As, Export As),
+/// searchable Command Palette, and Toast notification stack.
+namespace hvector_ui
+
+@derive(Copy, Eq)
+pub enum ModalKind {
+    None
+    NewDoc
+    OpenFile
+    SaveFile
+    ExportFile
+}
+
+@derive(Copy, Eq)
+pub enum ExportFormat {
+    Svg
+    Png
+    Jpeg
+    Bmp
+    Qoi
+    Pdf
+    Bvec
+    Bvecz
+}
+
+pub fn ExportFormat.ext(f: ExportFormat) -> str {
+    match f {
+        .Svg => ".svg"
+        .Png => ".png"
+        .Jpeg => ".jpg"
+        .Bmp => ".bmp"
+        .Qoi => ".qoi"
+        .Pdf => ".pdf"
+        .Bvec => ".bvec"
+        .Bvecz => ".bvecz"
+    }
+}
+
+pub fn ExportFormat.label(f: ExportFormat) -> str {
+    match f {
+        .Svg => "SVG"
+        .Png => "PNG"
+        .Jpeg => "JPEG"
+        .Bmp => "BMP"
+        .Qoi => "QOI"
+        .Pdf => "PDF"
+        .Bvec => "BVEC"
+        .Bvecz => "BVECZ"
+    }
+}
+
+pub fn ExportFormat.is_raster(f: ExportFormat) -> bool {
+    match f {
+        .Png | .Jpeg | .Bmp | .Qoi => true
+        _ => false
+    }
+}
+
+/// Asynchronous-safe disk job processed in the host turn loop (keeps `ui.App.on` pure & hostless-testable).
+pub enum IoJob {
+    ListDir { dir: str }
+    Open { path: str }
+    Save { path: str, format: ExportFormat }
+    Export { path: str, format: ExportFormat, scale: f64, transparent: bool }
+}
+
+/// New Document modal using `poraui.modal`, `poraui.input`, `poraui.color_swatch_picker`, and `poraui.button`.
+priv fn draw_new_doc_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    let spec = poraui.Panel {
+        width: 500.0
+        padding: 20.0
+        gap: 14.0
+        header_icon: .Some(.FilePlus)
+        backdrop: .Opaque
+    }
+    let presets: [(str, str, f64, f64); 4] = [
+        ("Blank", "blank", 800.0, 600.0),
+        ("Neon Drive", "neon", 800.0, 600.0),
+        ("Pathfinder", "shapes", 800.0, 600.0),
+        ("Dusk Poster", "poster", 800.0, 600.0),
+    ]
+    let bg_swatches: Vec<poraui.core.PickerColor> = [
+        to_picker_color(vec_doc.Color.rgb(255, 255, 255)),
+        to_picker_color(vec_doc.Color.rgb(248, 250, 252)),
+        to_picker_color(vec_doc.Color.rgb(24, 24, 30)),
+        to_picker_color(vec_doc.Color.rgb(15, 23, 42)),
+        to_picker_color(vec_doc.Color.rgb(255, 244, 234)),
+    ]
+    poraui.modal(mut v, "new_doc_modal", "New Document", t, spec, .CloseModal) { mut v =>
+        poraui.field(mut v, "preset_field", "Starter Template", false, t) { mut v =>
+            v.row("preset_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                for (lbl, key, pw, ph) in presets {
+                    let active = s.new_preset == key
+                    poraui.toggle_button(mut v, "pre_$key", lbl, active, t, poraui.Button {
+                        variant: .Tertiary
+                        size: .Sm
+                        radius: .Sm
+                    }, .SetNewPreset { preset: key.clone(), w: pw, h: ph })
+                }
+            }
+        }
+        poraui.field(mut v, "title_field", "Document Title", true, t) { mut v =>
+            poraui.input(mut v, "title_in", "Untitled Artwork", s.new_title, t, poraui.Input { size: .Sm }, { move val => Msg.SetNewTitle { value: move val } })
+        }
+        v.row("dims_row", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            v.col("w_col", ui.Box { w: .Fill }) { mut v =>
+                poraui.field(mut v, "w_field", "Width (px)", false, t) { mut v =>
+                    poraui.input(mut v, "w_in", "800", s.new_width_str, t, poraui.Input { size: .Sm }, { move val => Msg.SetNewWidth { value: move val } })
+                }
+            }
+            v.col("h_col", ui.Box { w: .Fill }) { mut v =>
+                poraui.field(mut v, "h_field", "Height (px)", false, t) { mut v =>
+                    poraui.input(mut v, "h_in", "600", s.new_height_str, t, poraui.Input { size: .Sm }, { move val => Msg.SetNewHeight { value: move val } })
+                }
+            }
+        }
+        poraui.field(mut v, "bg_field", "Artboard Background", false, t) { mut v =>
+            poraui.color_swatch_picker(mut v, "bg_swatches", bg_swatches.view_of(), to_picker_color(s.new_bg), t) { move ev =>
+                Msg.PickNewBg { event: move ev }
+            }
+        }
+        poraui.separator(mut v, "new_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "create", "Create Document", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Plus) }, .ConfirmNewDoc)
+        }
+    }
+}
+
+/// Open File modal with directory browser, recent files list, and direct path input.
+priv fn draw_open_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    let spec = poraui.Panel {
+        width: 520.0
+        padding: 20.0
+        gap: 12.0
+        header_icon: .Some(.FolderOpen)
+        backdrop: .Opaque
+    }
+    poraui.modal(mut v, "open_modal", "Open Vector File", t, spec, .CloseModal) { mut v =>
+        poraui.field(mut v, "open_path_field", "File Path (.bvec, .bvecz, .svg)", true, t) { mut v =>
+            poraui.input(mut v, "open_path_in", "/path/to/artwork.svg", s.file_path_input, t, poraui.Input { size: .Sm, icon: .Some(.FileCode) }, { move val => Msg.SetFilePathInput { value: move val } })
+        }
+        v.row("dir_bar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            poraui.text(mut v, "dir_lbl", "Folder: ${s.browse_dir}", t, poraui.Text { size: 12.0, muted: true })
+            v.spacer("sp", .Fill, .Hug)
+            poraui.button(mut v, "refresh_dir", "Refresh", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.RefreshCw) }, .RefreshDir)
+        }
+        poraui.card(mut v, "dir_card", t, poraui.Card { level: .Secondary, padding: 8.0, gap: 4.0 }) { mut v =>
+            if s.dir_entries.is_empty() {
+                poraui.empty_state(mut v, "empty_dir", t, poraui.EmptyState {
+                    title: "No vector files in folder"
+                    description: "Enter a path above or place .bvec / .svg files in ${s.browse_dir}."
+                    icon: .Some(.FolderSearch)
+                }) { _ => () }
+            } else {
+                let limit = std.num.min(s.dir_entries.len(), 6u64)
+                for i in 0..limit {
+                    let entry = s.dir_entries[i].clone()
+                    poraui.button(mut v, "entry_$i", entry.clone(), t, poraui.Button {
+                        variant: .Ghost
+                        size: .Sm
+                        radius: .Sm
+                        icon: .Some(.FileText)
+                        full_width: true
+                    }, .SelectBrowseEntry { path: entry })
+                }
+            }
+        }
+        if !s.recent_files.is_empty() {
+            poraui.text(mut v, "recent_lbl", "Recent Files", t, poraui.Text { size: 12.0, muted: true })
+            v.row("recent_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                let lim = std.num.min(s.recent_files.len(), 3u64)
+                for i in 0..lim {
+                    let rf = s.recent_files[i].clone()
+                    poraui.button(mut v, "recent_$i", rf.clone(), t, poraui.Button {
+                        variant: .Outline
+                        size: .Sm
+                        radius: .Sm
+                    }, .SelectBrowseEntry { path: rf })
+                }
+            }
+        }
+        poraui.separator(mut v, "open_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "open_btn", "Open File", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.FolderOpen) }, .ConfirmOpenFile)
+        }
+    }
+}
+
+/// Save / Save As modal supporting native `.bvec`, compressed `.bvecz`, and `.svg`.
+priv fn draw_save_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    let spec = poraui.Panel {
+        width: 480.0
+        padding: 20.0
+        gap: 14.0
+        header_icon: .Some(.Save)
+        backdrop: .Opaque
+    }
+    let save_fmts: [ExportFormat; 3] = [.Bvec, .Bvecz, .Svg]
+    poraui.modal(mut v, "save_modal", "Save Document", t, spec, .CloseModal) { mut v =>
+        poraui.field(mut v, "save_fmt_field", "File Format", false, t) { mut v =>
+            v.row("fmt_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                for f in save_fmts {
+                    poraui.toggle_button(mut v, "sfmt_${f.label()}", "${f.label()} (${f.ext()})", s.save_format == f, t, poraui.Button {
+                        variant: .Tertiary
+                        size: .Sm
+                        radius: .Sm
+                    }, .SetSaveFormat { format: f })
+                }
+            }
+        }
+        poraui.field(mut v, "save_path_field", "Output Path", true, t) { mut v =>
+            poraui.input(mut v, "save_path_in", "artwork.bvec", s.file_path_input, t, poraui.Input { size: .Sm, icon: .Some(.HardDrive) }, { move val => Msg.SetFilePathInput { value: move val } })
+        }
+        poraui.separator(mut v, "save_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "save_btn", "Save to Disk", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Save) }, .ConfirmSaveFile)
+        }
+    }
+}
+
+/// Export As modal supporting SVG, PNG, JPEG, BMP, QOI, PDF with scale multiplier, live dimensions, and background toggle.
+priv fn draw_export_modal(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    let spec = poraui.Panel {
+        width: 500.0
+        padding: 20.0
+        gap: 14.0
+        header_icon: .Some(.Download)
+        backdrop: .Opaque
+    }
+    let ab = s.session.doc.primary_artboard()
+    let out_w = (ab.width * s.export_scale + 0.5).to_u64()
+    let out_h = (ab.height * s.export_scale + 0.5).to_u64()
+    let fmts: [ExportFormat; 6] = [.Svg, .Png, .Jpeg, .Bmp, .Qoi, .Pdf]
+    let scales: [(str, f64); 3] = [("1x", 1.0), ("2x", 2.0), ("3x", 3.0)]
+
+    poraui.modal(mut v, "export_modal", "Export Artwork", t, spec, .CloseModal) { mut v =>
+        poraui.field(mut v, "exp_fmt_field", "Export Format", false, t) { mut v =>
+            v.row("fmt_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                for f in fmts {
+                    poraui.toggle_button(mut v, "efmt_${f.label()}", f.label(), s.export_format == f, t, poraui.Button {
+                        variant: .Tertiary
+                        size: .Sm
+                        radius: .Sm
+                    }, .SetExportFormat { format: f })
+                }
+            }
+        }
+        v.row("scale_dims", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.col("scale_col", ui.Box { gap: 4.0 }) { mut v =>
+                poraui.text(mut v, "scale_lbl", "Resolution Scale", t, poraui.Text { size: 12.0, muted: true })
+                v.row("scale_btns", ui.Box { gap: 6.0 }) { mut v =>
+                    for (lbl, sc) in scales {
+                        let active = std.f64.abs(s.export_scale - sc) < 0.05
+                        poraui.toggle_button(mut v, "sc_$lbl", lbl, active, t, poraui.Button {
+                            variant: .Tertiary
+                            size: .Sm
+                            radius: .Sm
+                        }, .SetExportScale { scale: sc })
+                    }
+                }
+            }
+            v.spacer("sp", .Fill, .Hug)
+            poraui.card(mut v, "dim_card", t, poraui.Card { level: .Secondary, width: .Hug, padding: 10.0, gap: 2.0 }) { mut v =>
+                poraui.text(mut v, "dim_k", "Output Size", t, poraui.Text { size: 11.0, muted: true })
+                poraui.text(mut v, "dim_v", "${out_w} x ${out_h} px", t, poraui.Text { size: 13.0 })
+            }
+        }
+        poraui.switch(mut v, "exp_bg", "Transparent Background (PNG / QOI / SVG)", s.export_transparent, t, poraui.Choice { size: .Sm }, .ToggleExportTransparent)
+        poraui.field(mut v, "exp_path_field", "Export File Path", true, t) { mut v =>
+            poraui.input(mut v, "exp_path_in", "export.png", s.file_path_input, t, poraui.Input { size: .Sm, icon: .Some(.Download) }, { move val => Msg.SetFilePathInput { value: move val } })
+        }
+        poraui.separator(mut v, "exp_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "export_btn", "Export ${s.export_format.label()}", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Download) }, .ConfirmExportFile)
+        }
+    }
+}
+
+/// Mount all active overlays LAST inside the root `v.stack`: modals, Command Palette, and Toast region.
+pub fn draw_overlays(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    match s.modal {
+        .None => ()
+        .NewDoc => draw_new_doc_modal(s, t, mut v)
+        .OpenFile => draw_open_modal(s, t, mut v)
+        .SaveFile => draw_save_modal(s, t, mut v)
+        .ExportFile => draw_export_modal(s, t, mut v)
+    }
+    poraui.command_palette(mut v, "cmd_palette", s.palette, t, poraui.Picker {
+        width: 540.0
+        rows: 8
+        row_height: 36.0
+        backdrop: .Opaque
+    }) { move ev => Msg.PaletteEvent { event: move ev } }
+
+    poraui.toast_region(mut v, "toasts", s.toasts.view_of(), t) { key => Msg.DismissToast { key: key.clone() } }
+}

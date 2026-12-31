@@ -31,21 +31,25 @@ Each item carries a `Style` with `fill: Paint`, `fill_rule` (`NonZero` or `EvenO
 
 ## Desktop Editor Layout
 
-The `hvector` desktop window is organized into four docked regions built with PoraUI:
+The `hvector_ui` desktop studio is built natively on **PoraUI (`poraui.*`)** using `ThemeBuilder` (`.Poracode` studio palette in Dark and Light appearances) and full-resolution GPU-uploaded artwork textures:
 
 | Region | Controls |
 |---|---|
-| Top Bar | Document title chip, `New` / `Poster` / `Shapes` presets, `Undo` / `Redo`, Zoom (`-`, `100%`, `+`), `Grid` toggle, and `Light` / `Dark` theme switch |
-| Left Tool Rail | Tool selectors (`Select`, `Pen`, `Rectangle`, `Ellipse`, `Polygon`, `Star`, `Line`, `Text`, `Pan`) plus quick shape insertion shortcuts |
-| Center Viewport | Artboard canvas with optional grid, live artwork rendering, and 8-handle selection bounding boxes |
-| Right Dock | Tabbed **Inspector** (geometry readout, Duplicate/Delete, nudge & rotate, alignment, opacity slider, stroke width stepper, fill swatches, Quick Insert, Pathfinder `Union`/`Sub`/`Int`/`XOR`, JSON Command Runner) and **Layers** (layer add, visibility/lock toggles, object stack selection) |
+| Top Bar | File actions (`New`, `Open`, `Save`, `Export` modals), multi-document tabs with unsaved `*` dirty indicator, `Undo` / `Redo`, Zoom (`-`, `100%`, `+`), `Grid` and `Snap` toggles, searchable **Command Palette**, and `Light` / `Dark` theme toggle |
+| Left Tool Rail | 13 icon tools (`Select`, `Direct Select`, `Pen`, `Pencil`, `Rectangle`, `Ellipse`, `Polygon`, `Star`, `Line`, `Text`, `Eyedropper`, `Hand`, `Zoom`) plus active Fill and Stroke swatch indicators |
+| Center Viewport | Full-resolution GPU-textured artboard canvas with interactive click/drag drawing, hit-test selection, pan/zoom wheel support, 8-handle selection boxes, Bezier anchor & tangent handles, and a floating PoraUI contextual toolbar (`Offset`, `Simplify`, `Duplicate`, `Flip`, `Bring Front`, `Delete`) |
+| Right Dock | Underlined **Properties** (Quick Insert, Transform nudge/scale/rotate/flip, Appearance swatches/linear & radial gradients/stroke width & dash/blend mode/opacity slider, Align & Distribute, Group/Ungroup, Pathfinder & Path ops), **Layers** (live search filter, layer add, visibility/lock toggles, Z-order object stack), and **History** (recorded undo/redo stack) |
+| Overlays | PoraUI `modal` dialogs for **New Document**, **Open File** (with directory browser & recent files), **Save / Save As** (`.bvec`, `.bvecz`, `.svg`), **Export As** (`SVG`, `PNG`, `JPEG`, `BMP`, `QOI`, `PDF` with `1x`/`2x`/`3x` scale & transparent background toggle), searchable `command_palette`, and `toast_region` notifications |
 
-## Pathfinder Operations
+## Pathfinder and Path Operations
 
 Pathfinder operates on the world-space flattened rings of the first two selected items (`vec_geom.path_boolean`):
 
-- **Union:** Combines overlapping shapes into their outer silhouette.
-- **Subtract:** Cuts the second shape out of the first (used to construct the crescent moon in the Shapes showcase).
-- **Intersect:** Retains only the overlapping region (using exact Sutherland-Hodgman half-plane clipping for convex clips).
-- **Exclude:** Produces the symmetric difference (XOR) of both shapes.
+- **Union (`path.union`):** Combines overlapping shapes into their outer silhouette.
+- **Subtract (`path.subtract`):** Cuts the second shape out of the first (used to construct the crescent moon in the Shapes showcase).
+- **Intersect (`path.intersect`):** Retains only the overlapping region (using exact Sutherland-Hodgman half-plane clipping for convex clips).
+- **Exclude (`path.exclude`):** Produces the symmetric difference (XOR) of both shapes.
 - **Offset (`path.offset`):** Expands or contracts a closed path along vertex normals with miter-limit bevel fallback.
+- **Simplify (`path.simplify`):** Reduces path vertices via Ramer-Douglas-Peucker simplification.
+- **Reverse (`path.reverse`):** Reverses subpath winding direction.
+- **Convert to Path (`path.convert_to_path`) & Outline Stroke (`path.outline_stroke`):** Bakes transforms into editable Bezier paths or expands strokes into filled silhouettes.

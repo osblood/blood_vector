@@ -1,90 +1,54 @@
-/// GPU vector canvas viewport rendering: uploaded RGBA preview + crisp vector/selection/handle overlays.
+/// Interactive GPU vector canvas viewport: full-resolution uploaded RGBA artwork, crisp selection & Bezier handles,
+/// real pointer click/drag/wheel editing, and a floating PoraUI contextual toolbar.
 namespace hvector_ui
 
 priv const INNER_TRI: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
 
+/// Computed screen placement of the active artboard inside the viewport.
+@derive(Copy)
+pub struct ViewportMetrics {
+    pub ox: f32
+    pub oy: f32
+    pub draw_w: f32
+    pub draw_h: f32
+    pub scale: f64
+    pub ab_x: f64
+    pub ab_y: f64
+}
+
+pub fn viewport_metrics(s: Model, view_w: f32, view_h: f32) -> ViewportMetrics {
+    let ab = s.session.doc.primary_artboard()
+    let pad_x: f64 = 48.0
+    let pad_top: f64 = 20.0
+    let pad_bottom: f64 = 68.0
+    let avail_w = std.f64.max(120.0, view_w.to_f64() - pad_x * 2.0)
+    let avail_h = std.f64.max(120.0, view_h.to_f64() - pad_top - pad_bottom)
+    let base_scale = std.f64.min(avail_w / std.f64.max(ab.width, 1.0), avail_h / std.f64.max(ab.height, 1.0))
+    let eff_scale = std.f64.max(0.1, base_scale * s.session.zoom)
+    let draw_w = (ab.width * eff_scale).to_f32()
+    let draw_h = (ab.height * eff_scale).to_f32()
+    let ox = ((view_w.to_f64() - draw_w.to_f64()) * 0.5 + s.session.pan_x).to_f32()
+    let oy = (pad_top + (avail_h - draw_h.to_f64()) * 0.5 + s.session.pan_y).to_f32()
+    ViewportMetrics { ox, oy, draw_w, draw_h, scale: eff_scale, ab_x: ab.x, ab_y: ab.y }
+}
+
+pub fn screen_to_doc(m: ViewportMetrics, sx: f32, sy: f32) -> vec_geom.Pt {
+    vec_geom.Pt {
+        x: m.ab_x + (sx - m.ox).to_f64() / m.scale
+        y: m.ab_y + (sy - m.oy).to_f64() / m.scale
+    }
+}
+
+pub fn doc_to_screen(m: ViewportMetrics, pt: vec_geom.Pt) -> (f32, f32) {
+    (
+        m.ox + ((pt.x - m.ab_x) * m.scale).to_f32(),
+        m.oy + ((pt.y - m.ab_y) * m.scale).to_f32(),
+    )
+}
+
 priv fn to_ui_color(c: vec_doc.Color, mul_alpha: f64 = 1.0) -> ui.Color {
     let a = std.f64.clamp((c.a.to_f64() / 255.0) * mul_alpha, 0.0, 1.0).to_f32()
     ui.Color.srgb(c.r, c.g, c.b, a)
-}
-
-priv fn paint_color_at(paint: vec_doc.Paint, pt: vec_geom.Pt, bbox: vec_geom.Rect, opacity: f64) -> ui.Color {
-    let col = match paint {
-        .None => vec_doc.Color.transparent()
-        .Solid { color } => color
-        .Linear { grad } => {
-            let (x1, y1, x2, y2) = if grad.user_space {
-                (grad.x1, grad.y1, grad.x2, grad.y2)
-            } else {
-                let w = std.f64.max(bbox.width(), 1.0e-6)
-                let h = std.f64.max(bbox.height(), 1.0e-6)
-                (bbox.min_x + grad.x1 * w, bbox.min_y + grad.y1 * h, bbox.min_x + grad.x2 * w, bbox.min_y + grad.y2 * h)
-            }
-            let dx = x2 - x1
-            let dy = y2 - y1
-            let l2 = dx * dx + dy * dy
-            let t = if l2 < 1.0e-9 { 0.0 } else { ((pt.x - x1) * dx + (pt.y - y1) * dy) / l2 }
-            vec_doc.sample_stops(grad.stops.view_of(), t)
-        }
-        .Radial { grad } => {
-            let (cx, cy, r) = if grad.user_space {
-                (grad.cx, grad.cy, std.f64.max(grad.r, 1.0e-6))
-            } else {
-                let w = std.f64.max(bbox.width(), 1.0e-6)
-                let h = std.f64.max(bbox.height(), 1.0e-6)
-                (bbox.min_x + grad.cx * w, bbox.min_y + grad.cy * h, std.f64.max(grad.r * std.f64.max(w, h), 1.0e-6))
-            }
-            vec_doc.sample_stops(grad.stops.view_of(), std.f64.hypot(pt.x - cx, pt.y - cy) / r)
-        }
-    }
-    to_ui_color(col, opacity)
-}
-
-/// Simple ear-clipping triangulation for arbitrary simple polygons (handles concave mountains, crescents, stars).
-priv fn pt_in_tri(p: vec_geom.Pt, a: vec_geom.Pt, b: vec_geom.Pt, c: vec_geom.Pt) -> bool {
-    let c1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
-    let c2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x)
-    let c3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x)
-    (c1 >= -1.0e-6 && c2 >= -1.0e-6 && c3 >= -1.0e-6) || (c1 <= 1.0e-6 && c2 <= 1.0e-6 && c3 <= 1.0e-6)
-}
-
-priv fn triangulate_polygon(pts_in: [vec_geom.Pt]) -> Vec<(vec_geom.Pt, vec_geom.Pt, vec_geom.Pt)> {
-    let tris: Vec<(vec_geom.Pt, vec_geom.Pt, vec_geom.Pt)> = []
-    if pts_in.len < 3 { return tris }
-    let pts = pts_in.to_vec()
-    let area = vec_geom.polyline_signed_area(pts.view_of())
-    let orient = if area >= 0.0 { 1.0 } else { -1.0 }
-    let idxs: Vec<u64> = []
-    for i in 0..pts.len() { idxs.push(i) }
-    let guard: u64 = 0
-    let max_iter = pts.len() * pts.len() + 16
-    while idxs.len() > 3 && guard < max_iter {
-        guard += 1
-        let m = idxs.len()
-        let clipped = for i in 0..m {
-            let prev = pts[idxs[(i + m - 1) % m]]
-            let cur = pts[idxs[i]]
-            let next = pts[idxs[(i + 1) % m]]
-            let cr = (cur.x - prev.x) * (next.y - cur.y) - (cur.y - prev.y) * (next.x - cur.x)
-            if cr * orient <= 1.0e-9 { continue }
-            let empty = for j in 0..m {
-                if j == i || j == (i + m - 1) % m || j == (i + 1) % m { continue }
-                if pt_in_tri(pts[idxs[j]], prev, cur, next) { break false }
-            } else { true }
-            if empty {
-                tris.push((prev, cur, next))
-                let next_idxs: Vec<u64> = []
-                for k in 0..m { if k != i { next_idxs.push(idxs[k]) } }
-                idxs = next_idxs
-                break true
-            }
-        } else { false }
-        if !clipped { break }
-    }
-    if idxs.len() == 3 {
-        tris.push((pts[idxs[0]], pts[idxs[1]], pts[idxs[2]]))
-    }
-    tris
 }
 
 priv fn draw_filled_rect(mut g: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, col: ui.Color) {
@@ -107,194 +71,187 @@ priv fn draw_stroked_rect(mut g: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, 
     g.line(p3, p0, st)
 }
 
-/// Paint one document item onto a GPU canvas context.
-priv fn paint_item_gpu(mut g: ui.canvas.Ctx, item: vec_doc.Item, ab: vec_doc.Artboard, ox: f32, oy: f32, eff_scale: f64, eff_op: f64) {
-    if item.kind is .Text { x, y, content, font_size, bold, align, .. } {
-        let tp = vec_render.text_to_path(x, y, content, font_size, align).transform(item.transform)
-        let col = paint_color_at(item.style.fill, vec_geom.Pt.new(x, y), tp.bounds(), eff_op)
-        let sw = (font_size * (if bold { 0.11 } else { 0.075 }) * eff_scale).to_f32()
-        let st = ui.canvas.StrokeStyle { width: std.f32.max(1.2, sw), ink: col }
-        for poly in tp.flatten(1.0) {
-            for k in 1..poly.pts.len() {
-                let a = ui.canvas.Pt.new(ox + ((poly.pts[k - 1].x - ab.x) * eff_scale).to_f32(), oy + ((poly.pts[k - 1].y - ab.y) * eff_scale).to_f32())
-                let b = ui.canvas.Pt.new(ox + ((poly.pts[k].x - ab.x) * eff_scale).to_f32(), oy + ((poly.pts[k].y - ab.y) * eff_scale).to_f32())
-                g.line(a, b, st)
-            }
-        }
-        return
+/// Floating contextual action bar built with PoraUI's native `poraui.toolbar` and `poraui.button`.
+priv fn draw_context_bar(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+    let disabled = s.session.selected.is_empty()
+    let fill_picker = if s.selected_item() is .Some(it) {
+        if it.style.fill.preview_color() is .Some(c) { to_picker_color(c) } else { to_picker_color(s.active_fill) }
+    } else {
+        to_picker_color(s.active_fill)
     }
-    let wp = item.world_path()
-    if wp.is_empty() { return }
-    let bbox = wp.bounds()
-    let polys = wp.flatten(2.0)
-    // Filled triangles (with linear/radial gradient per-vertex interpolation)
-    if !(item.style.fill is .None) {
-        for poly in polys {
-            if poly.pts.len() < 3 { continue }
-            let is_grad = (item.style.fill is .Linear { .. }) || (item.style.fill is .Radial { .. })
-            if is_grad && (item.kind is .Rect { rx, ry, .. } && rx <= 0.0 && ry <= 0.0) && item.transform.is_identity() {
-                let bands: u64 = 8
-                let bh = bbox.height() / bands.to_f64()
-                for bi in 0..bands {
-                    let y0 = bbox.min_y + bh * bi.to_f64()
-                    let y1 = y0 + bh
-                    let x0 = bbox.min_x
-                    let x1 = bbox.max_x
-                    let c_tl = paint_color_at(item.style.fill, vec_geom.Pt.new(x0, y0), bbox, eff_op)
-                    let c_tr = paint_color_at(item.style.fill, vec_geom.Pt.new(x1, y0), bbox, eff_op)
-                    let c_br = paint_color_at(item.style.fill, vec_geom.Pt.new(x1, y1), bbox, eff_op)
-                    let c_bl = paint_color_at(item.style.fill, vec_geom.Pt.new(x0, y1), bbox, eff_op)
-                    let p0 = ui.canvas.Pt.new(ox + ((x0 - ab.x) * eff_scale).to_f32(), oy + ((y0 - ab.y) * eff_scale).to_f32())
-                    let p1 = ui.canvas.Pt.new(ox + ((x1 - ab.x) * eff_scale).to_f32(), oy + ((y0 - ab.y) * eff_scale).to_f32())
-                    let p2 = ui.canvas.Pt.new(ox + ((x1 - ab.x) * eff_scale).to_f32(), oy + ((y1 - ab.y) * eff_scale).to_f32())
-                    let p3 = ui.canvas.Pt.new(ox + ((x0 - ab.x) * eff_scale).to_f32(), oy + ((y1 - ab.y) * eff_scale).to_f32())
-                    g.tri(p0, p1, p2, c_tl, c_tr, c_br, INNER_TRI)
-                    g.tri(p0, p2, p3, c_tl, c_br, c_bl, INNER_TRI)
-                }
-            } else if is_grad && (item.kind is .Ellipse { cx, cy, .. }) {
-                let center_doc = item.transform.apply(vec_geom.Pt.new(cx, cy))
-                let c_mid = paint_color_at(item.style.fill, center_doc, bbox, eff_op)
-                let p_mid = ui.canvas.Pt.new(ox + ((center_doc.x - ab.x) * eff_scale).to_f32(), oy + ((center_doc.y - ab.y) * eff_scale).to_f32())
-                let n = poly.pts.len()
-                for k in 0..n {
-                    let a = poly.pts[k]
-                    let b = poly.pts[(k + 1) % n]
-                    let pa = ui.canvas.Pt.new(ox + ((a.x - ab.x) * eff_scale).to_f32(), oy + ((a.y - ab.y) * eff_scale).to_f32())
-                    let pb = ui.canvas.Pt.new(ox + ((b.x - ab.x) * eff_scale).to_f32(), oy + ((b.y - ab.y) * eff_scale).to_f32())
-                    let ca = paint_color_at(item.style.fill, a, bbox, eff_op)
-                    let cb = paint_color_at(item.style.fill, b, bbox, eff_op)
-                    g.tri(p_mid, pa, pb, c_mid, ca, cb, INNER_TRI)
-                }
-            } else {
-                for (a, b, c) in triangulate_polygon(poly.pts.view_of()) {
-                    let pa = ui.canvas.Pt.new(ox + ((a.x - ab.x) * eff_scale).to_f32(), oy + ((a.y - ab.y) * eff_scale).to_f32())
-                    let pb = ui.canvas.Pt.new(ox + ((b.x - ab.x) * eff_scale).to_f32(), oy + ((b.y - ab.y) * eff_scale).to_f32())
-                    let pc = ui.canvas.Pt.new(ox + ((c.x - ab.x) * eff_scale).to_f32(), oy + ((c.y - ab.y) * eff_scale).to_f32())
-                    let ca = paint_color_at(item.style.fill, a, bbox, eff_op)
-                    let cb = paint_color_at(item.style.fill, b, bbox, eff_op)
-                    let cc = paint_color_at(item.style.fill, c, bbox, eff_op)
-                    g.tri(pa, pb, pc, ca, cb, cc, INNER_TRI)
-                }
-            }
-        }
-    }
-    // Strokes
-    if item.style.stroke is .Some(st) {
-        if st.paint.preview_color() is .Some(sc) && st.width > 0.0 {
-            let sw = std.f32.max(1.0, (st.width * eff_scale).to_f32())
-            let dash_p: f32 = if !st.dash.is_empty() { (st.dash[0] * 2.0 * eff_scale).to_f32() } else { 0.0 }
-            let stroke_st = ui.canvas.StrokeStyle { width: sw, ink: to_ui_color(sc, eff_op), dash_period: dash_p, dash_duty: if dash_p > 0.0 { 0.55 } else { 1.0 } }
-            for poly in polys {
-                let n = poly.pts.len()
-                if n < 2 { continue }
-                let ec = if poly.closed { n } else { n - 1 }
-                for k in 0..ec {
-                    let a = poly.pts[k]
-                    let b = poly.pts[(k + 1) % n]
-                    let pa = ui.canvas.Pt.new(ox + ((a.x - ab.x) * eff_scale).to_f32(), oy + ((a.y - ab.y) * eff_scale).to_f32())
-                    let pb = ui.canvas.Pt.new(ox + ((b.x - ab.x) * eff_scale).to_f32(), oy + ((b.y - ab.y) * eff_scale).to_f32())
-                    g.line(pa, pb, stroke_st)
-                }
-            }
-        }
+    poraui.toolbar(mut v, "ctx_toolbar", "Selection actions", t) { mut v =>
+        poraui.color_swatch(mut v, "ctx_fill_swatch", fill_picker, 20.0, t)
+        poraui.button(mut v, "ctx_offset", "Offset", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Expand), disabled }, .OffsetSelected)
+        poraui.button(mut v, "ctx_simplify", "Simplify", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.WandSparkles), disabled }, .RunCmd { id: "path.simplify", params: "{\"eps\":2.0}" })
+        poraui.button(mut v, "ctx_dup", "Duplicate", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Copy), disabled }, .DuplicateSelected)
+        poraui.button(mut v, "ctx_flip", "Flip", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ArrowLeftRight), icon_only: true, disabled }, .RunCmd { id: "transform.flip_h", params: "{}" })
+        poraui.button(mut v, "ctx_front", "Bring Front", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ArrowUpToLine), icon_only: true, disabled }, .RunCmd { id: "arrange.bring_front", params: "{}" })
+        poraui.separator(mut v, "ctx_sep", .Vertical, t)
+        poraui.button(mut v, "ctx_del", "Delete", t, poraui.Button { variant: .DangerSoft, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true, disabled }, .DeleteSelected)
     }
 }
 
-/// Paint the interactive vector canvas: backdrop, artboard frame, optional uploaded RGBA preview
-/// (or per-item GPU vector triangulation when headless), grid, and selection/handle overlays.
-pub fn draw_viewport(s: Model, mut v: ui.View<Msg>, view_w: f32, view_h: f32) {
-    let t = s.theme
+/// Paint the center vector canvas well: full-resolution uploaded RGBA artwork texture, artboard shadow & frame,
+/// optional subtle grid, selection bounding boxes + 8 transform handles + Bezier control handles, live drag preview,
+/// pointer event capture, and floating PoraUI contextual toolbar.
+pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_w: f32, view_h: f32) {
     let ab = s.session.doc.primary_artboard()
-    let fit_x = (view_w.to_f64() - 48.0) / std.f64.max(ab.width, 1.0)
-    let fit_y = (view_h.to_f64() - 48.0) / std.f64.max(ab.height, 1.0)
-    let base_scale = std.f64.min(fit_x, fit_y)
-    let eff_scale = std.f64.max(0.1, base_scale * s.session.zoom)
-    let draw_w = (ab.width * eff_scale).to_f32()
-    let draw_h = (ab.height * eff_scale).to_f32()
-    let ox = ((view_w.to_f64() - draw_w.to_f64()) * 0.5 + s.session.pan_x).to_f32()
-    let oy = ((view_h.to_f64() - draw_h.to_f64()) * 0.5 + s.session.pan_y).to_f32()
-    let canvas_bg = if t.is_dark() { ui.Color.srgb(24, 24, 29, 1.0) } else { ui.Color.srgb(229, 233, 240, 1.0) }
+    let m = viewport_metrics(s, view_w, view_h)
     let has_img = !s.canvas_image.is_none()
+    let well_col = if s.dark { ui.Color.srgb(22, 23, 28, 1.0) } else { ui.Color.srgb(229, 233, 240, 1.0) }
+    let busy = !(s.drag is .None)
 
     v.stack("viewport_stack", ui.Box { w: .Fixed(view_w), h: .Fixed(view_h) }) { mut v =>
-        // Layer 1: Backdrop + artboard frame
-        v.canvas_static("art_backdrop", ui.Size { w: view_w, h: view_h }) { mut g =>
-            draw_filled_rect(mut g, 0.0, 0.0, view_w, view_h, canvas_bg)
-            let shadow = if t.is_dark() { ui.Color.srgb(0, 0, 0, 0.42) } else { ui.Color.srgb(15, 23, 42, 0.14) }
-            draw_filled_rect(mut g, ox + 5.0, oy + 6.0, draw_w, draw_h, shadow)
-            draw_filled_rect(mut g, ox, oy, draw_w, draw_h, to_ui_color(ab.background))
-        }
+        // Interactive canvas hit surface (underneath floating toolbar)
+        v.stack("canvas_surface", ui.Box { w: .Fixed(view_w), h: .Fixed(view_h) }) { mut v =>
+            // Layer 1: Studio well + artboard drop shadow + paper fill
+            v.canvas_static("art_backdrop", ui.Size { w: view_w, h: view_h }) { mut g =>
+                draw_filled_rect(mut g, 0.0, 0.0, view_w, view_h, well_col)
+                let sh1 = if s.dark { ui.Color.srgb(0, 0, 0, 0.45) } else { ui.Color.srgb(15, 23, 42, 0.16) }
+                let sh2 = if s.dark { ui.Color.srgb(0, 0, 0, 0.22) } else { ui.Color.srgb(15, 23, 42, 0.07) }
+                draw_filled_rect(mut g, m.ox - 2.0, m.oy + 4.0, m.draw_w + 4.0, m.draw_h + 4.0, sh2)
+                draw_filled_rect(mut g, m.ox + 2.0, m.oy + 6.0, m.draw_w, m.draw_h, sh1)
+                draw_filled_rect(mut g, m.ox, m.oy, m.draw_w, m.draw_h, to_ui_color(ab.background))
+            }
 
-        // Layer 2: Per-item GPU vector artwork (in headless capture / before live RGBA upload)
-        if !has_img {
-            let clip = ui.Rect.new(ox, oy, draw_w, draw_h)
-            for idx in 0..s.session.doc.items.len() {
-                let item = s.session.doc.items[idx].clone()
-                if !item.visible || !s.session.doc.layer_visible(item.layer_id) { continue }
-                let eff_op = std.f64.clamp(item.style.opacity * s.session.doc.layer_opacity(item.layer_id), 0.0, 1.0)
-                if eff_op <= 1.0e-4 { continue }
-                v.canvas_static("art_item_${item.id}", ui.Size { w: view_w, h: view_h }) { mut g =>
-                    g.set_clip(clip)
-                    paint_item_gpu(mut g, item, ab, ox, oy, eff_scale, eff_op)
-                    g.clear_clip()
+            // Layer 2: Real full-resolution GPU-uploaded RGBA rasterized artwork (live window AND headless --snap)
+            if has_img {
+                v.col("img_wrap", ui.Box {
+                    w: .Fixed(view_w)
+                    h: .Fixed(view_h)
+                    pad: ui.Insets { top: std.f32.max(0.0, m.oy), left: std.f32.max(0.0, m.ox), right: 0.0, bottom: 0.0 }
+                }) { mut v =>
+                    v.image("raster_preview", ui.Size { w: m.draw_w, h: m.draw_h }, s.canvas_image)
                 }
             }
-        }
 
-        // Layer 2: Live anti-aliased RGBA raster preview uploaded via sh.upload_image (when running in live window)
-        if has_img {
-            v.col("img_wrap", ui.Box { w: .Fixed(view_w), h: .Fixed(view_h), pad: ui.Insets { top: std.f32.max(0.0, oy), left: std.f32.max(0.0, ox), right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.image("raster_preview", ui.Size { w: draw_w, h: draw_h }, s.canvas_image)
-            }
-        }
-
-        // Layer 3: Grid + Artboard border + Selection bounding boxes & handles
-        v.canvas_static("overlay_canvas", ui.Size { w: view_w, h: view_h }) { mut g =>
-            if s.session.show_grid {
-                let grid_col = if t.is_dark() { ui.Color.srgb(255, 255, 255, 0.08) } else { ui.Color.srgb(15, 23, 42, 0.07) }
-                let gst = ui.canvas.StrokeStyle { width: 1.0, ink: grid_col }
-                let step_doc = std.f64.max(20.0, s.session.grid_size * 2.0)
-                let gx = step_doc
-                while gx < ab.width {
-                    let sx = ox + (gx * eff_scale).to_f32()
-                    g.line(ui.canvas.Pt.new(sx, oy), ui.canvas.Pt.new(sx, oy + draw_h), gst)
-                    gx += step_doc
-                }
-                let gy = step_doc
-                while gy < ab.height {
-                    let sy = oy + (gy * eff_scale).to_f32()
-                    g.line(ui.canvas.Pt.new(ox, sy), ui.canvas.Pt.new(ox + draw_w, sy), gst)
-                    gy += step_doc
-                }
-            }
-            let frame_col = if t.is_dark() { ui.Color.srgb(148, 163, 184, 0.45) } else { ui.Color.srgb(100, 116, 139, 0.5) }
-            draw_stroked_rect(mut g, ox, oy, draw_w, draw_h, ui.canvas.StrokeStyle { width: 1.0, ink: frame_col })
-
-            // Selection bounding boxes and 8 transform handles
-            let sel_col = ui.Color.srgb(59, 130, 246, 0.95)
-            let handle_fill = ui.Color.srgb(255, 255, 255, 1.0)
-            let sel_st = ui.canvas.StrokeStyle { width: 1.5, ink: sel_col }
-            for sid in s.session.selected {
-                if s.session.doc.find_item_idx(sid) is .Some(idx) {
-                    let b = s.session.doc.items[idx].bounds()
-                    if b.is_empty() { continue }
-                    let sx = ox + ((b.min_x - ab.x) * eff_scale).to_f32()
-                    let sy = oy + ((b.min_y - ab.y) * eff_scale).to_f32()
-                    let sw = (b.width() * eff_scale).to_f32()
-                    let sh = (b.height() * eff_scale).to_f32()
-                    draw_stroked_rect(mut g, sx, sy, sw, sh, sel_st)
-                    let hs: f32 = 6.0
-                    let half: f32 = 3.0
-                    let pts: [(f32, f32); 8] = [
-                        (sx, sy), (sx + sw * 0.5, sy), (sx + sw, sy),
-                        (sx + sw, sy + sh * 0.5), (sx + sw, sy + sh),
-                        (sx + sw * 0.5, sy + sh), (sx, sy + sh), (sx, sy + sh * 0.5),
-                    ]
-                    for (hx, hy) in pts {
-                        draw_filled_rect(mut g, hx - half, hy - half, hs, hs, handle_fill)
-                        draw_stroked_rect(mut g, hx - half, hy - half, hs, hs, ui.canvas.StrokeStyle { width: 1.2, ink: sel_col })
+            // Layer 3: Grid, artboard frame, selection handles, Bezier tangents, and live drag preview
+            v.canvas_static("overlay_canvas", ui.Size { w: view_w, h: view_h }) { mut g =>
+                if s.session.show_grid {
+                    let grid_col = if s.dark { ui.Color.srgb(255, 255, 255, 0.06) } else { ui.Color.srgb(15, 23, 42, 0.07) }
+                    let gst = ui.canvas.StrokeStyle { width: 1.0, ink: grid_col }
+                    let step_doc = std.f64.max(40.0, s.session.grid_size * 2.0)
+                    let gx = step_doc
+                    while gx < ab.width {
+                        let sx = m.ox + (gx * m.scale).to_f32()
+                        g.line(ui.canvas.Pt.new(sx, m.oy), ui.canvas.Pt.new(sx, m.oy + m.draw_h), gst)
+                        gx += step_doc
+                    }
+                    let gy = step_doc
+                    while gy < ab.height {
+                        let sy = m.oy + (gy * m.scale).to_f32()
+                        g.line(ui.canvas.Pt.new(m.ox, sy), ui.canvas.Pt.new(m.ox + m.draw_w, sy), gst)
+                        gy += step_doc
                     }
                 }
+                let frame_col = if s.dark { ui.Color.srgb(0, 0, 0, 0.75) } else { ui.Color.srgb(100, 116, 139, 0.45) }
+                draw_stroked_rect(mut g, m.ox, m.oy, m.draw_w, m.draw_h, ui.canvas.StrokeStyle { width: 1.0, ink: frame_col })
+
+                let sel_col = ui.Color.srgb(99, 132, 255, 1.0)
+                let handle_fill = ui.Color.srgb(255, 255, 255, 1.0)
+                let sel_st = ui.canvas.StrokeStyle { width: 1.25, ink: sel_col }
+                let show_nodes = s.session.active_tool == .DirectSelect || s.session.active_tool == .Pen
+
+                for sid in s.session.selected {
+                    if s.session.doc.find_item_idx(sid) is .Some(idx) {
+                        let item = s.session.doc.items[idx].clone()
+                        let b = item.bounds()
+                        if b.is_empty() { continue }
+                        let sx = m.ox + ((b.min_x - ab.x) * m.scale).to_f32()
+                        let sy = m.oy + ((b.min_y - ab.y) * m.scale).to_f32()
+                        let sw = (b.width() * m.scale).to_f32()
+                        let sh = (b.height() * m.scale).to_f32()
+                        draw_stroked_rect(mut g, sx, sy, sw, sh, sel_st)
+                        let hs: f32 = 6.0
+                        let half: f32 = 3.0
+                        let pts: [(f32, f32); 8] = [
+                            (sx, sy), (sx + sw * 0.5, sy), (sx + sw, sy),
+                            (sx + sw, sy + sh * 0.5), (sx + sw, sy + sh),
+                            (sx + sw * 0.5, sy + sh), (sx, sy + sh), (sx, sy + sh * 0.5),
+                        ]
+                        for (hx, hy) in pts {
+                            draw_filled_rect(mut g, hx - half, hy - half, hs, hs, handle_fill)
+                            draw_stroked_rect(mut g, hx - half, hy - half, hs, hs, ui.canvas.StrokeStyle { width: 1.2, ink: sel_col })
+                        }
+                        // Draw Bezier anchor points & tangent handles for curved paths or Direct Select mode
+                        let wp = item.world_path()
+                        let cur = vec_geom.Pt.zero()
+                        let shown_handles: u64 = 0
+                        let limit: u64 = if show_nodes { 24 } else { 8 }
+                        for seg in wp.segs {
+                            if shown_handles >= limit { break }
+                            match seg {
+                                .Move { to } => {
+                                    cur = to
+                                    if show_nodes {
+                                        let (ax, ay) = doc_to_screen(m, to)
+                                        draw_filled_rect(mut g, ax - 3.0, ay - 3.0, 6.0, 6.0, handle_fill)
+                                        draw_stroked_rect(mut g, ax - 3.0, ay - 3.0, 6.0, 6.0, sel_st)
+                                        shown_handles += 1
+                                    }
+                                }
+                                .Line { to } => {
+                                    cur = to
+                                    if show_nodes {
+                                        let (ax, ay) = doc_to_screen(m, to)
+                                        draw_filled_rect(mut g, ax - 2.5, ay - 2.5, 5.0, 5.0, handle_fill)
+                                        draw_stroked_rect(mut g, ax - 2.5, ay - 2.5, 5.0, 5.0, sel_st)
+                                        shown_handles += 1
+                                    }
+                                }
+                                .Quad { c: _, to } => { cur = to }
+                                .Cubic { c1, c2, to } => {
+                                    let (x0, y0) = doc_to_screen(m, cur)
+                                    let (x1, y1) = doc_to_screen(m, c1)
+                                    let (x2, y2) = doc_to_screen(m, c2)
+                                    let (x3, y3) = doc_to_screen(m, to)
+                                    let h_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(99, 132, 255, 0.85) }
+                                    g.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), h_st)
+                                    g.line(ui.canvas.Pt.new(x3, y3), ui.canvas.Pt.new(x2, y2), h_st)
+                                    draw_filled_rect(mut g, x1 - 2.0, y1 - 2.0, 4.0, 4.0, sel_col)
+                                    draw_filled_rect(mut g, x2 - 2.0, y2 - 2.0, 4.0, 4.0, sel_col)
+                                    cur = to
+                                    shown_handles += 1
+                                }
+                                .Close => {}
+                            }
+                        }
+                    }
+                }
+
+                // Live drag shape preview
+                if s.drag is .DrawShape { start, cur } {
+                    let (ax, ay) = doc_to_screen(m, start)
+                    let (bx, by) = doc_to_screen(m, cur)
+                    let rx = std.f32.min(ax, bx)
+                    let ry = std.f32.min(ay, by)
+                    let rw = std.f32.abs(bx - ax)
+                    let rh = std.f32.abs(by - ay)
+                    if rw > 1.0 || rh > 1.0 {
+                        draw_filled_rect(mut g, rx, ry, rw, rh, ui.Color.srgb(99, 132, 255, 0.14))
+                        draw_stroked_rect(mut g, rx, ry, rw, rh, sel_st)
+                    }
+                }
+            }
+        }
+        v.describe_click_label("Vector Canvas")
+        v.on_input { move e => match e.kind {
+            .Move if !busy => .Pass
+            .Leave | .Focus | .Blur | .Mods | .Composing { .. } => .Pass
+            .Key { .. } | .KeyUp { .. } | .Text { .. } => .Pass
+            _ => .Send(.CanvasInput { event: move e })
+        } }
+
+        // Layer 4: Floating PoraUI Contextual Toolbar anchored near bottom center of viewport
+        if !s.session.selected.is_empty() {
+            v.col("ctx_overlay", ui.Box {
+                w: .Fixed(view_w)
+                h: .Fixed(view_h)
+                align: .Center
+                justify: .End
+                pad: ui.Insets { top: 0.0, left: 0.0, right: 0.0, bottom: 14.0 }
+            }) { mut v =>
+                draw_context_bar(s, t, mut v)
             }
         }
     }

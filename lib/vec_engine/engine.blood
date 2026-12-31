@@ -4,13 +4,16 @@ namespace vec_engine
 @derive(Copy, Eq, std.Json)
 pub enum Tool {
     Select
+    DirectSelect
     Pen
+    Pencil
     Rect
     Ellipse
     Polygon
     Star
     Line
     Text
+    Eyedropper
     Hand
     Zoom
 }
@@ -18,13 +21,16 @@ pub enum Tool {
 pub fn Tool.label(t: Tool) -> str {
     match t {
         .Select => "Select"
+        .DirectSelect => "Direct Select"
         .Pen => "Pen"
+        .Pencil => "Pencil"
         .Rect => "Rectangle"
         .Ellipse => "Ellipse"
         .Polygon => "Polygon"
         .Star => "Star"
         .Line => "Line"
         .Text => "Text"
+        .Eyedropper => "Eyedropper"
         .Hand => "Hand"
         .Zoom => "Zoom"
     }
@@ -33,13 +39,16 @@ pub fn Tool.label(t: Tool) -> str {
 pub fn Tool.shortcut(t: Tool) -> str {
     match t {
         .Select => "V"
+        .DirectSelect => "A"
         .Pen => "P"
+        .Pencil => "N"
         .Rect => "M"
         .Ellipse => "L"
         .Polygon => "G"
         .Star => "S"
         .Line => "\\"
         .Text => "T"
+        .Eyedropper => "I"
         .Hand => "H"
         .Zoom => "Z"
     }
@@ -132,6 +141,7 @@ pub fn Session.clear_selection(mut s: Session) {
 pub fn list_commands() -> Vec<CommandSpec> {
     [
         CommandSpec { id: "doc.new", label: "New Document", category: "Document", shortcut: "Ctrl+N", description: "Create a blank document with one artboard", params_doc: "{title?, width?, height?, background?}" }
+        CommandSpec { id: "doc.demo_neon", label: "Load Neon Drive", category: "Document", shortcut: "", description: "Load the Neon Drive synthwave poster showcase", params_doc: "{}" }
         CommandSpec { id: "doc.demo_poster", label: "Load Dusk Poster", category: "Document", shortcut: "", description: "Load the multi-layer Dusk Poster showcase", params_doc: "{}" }
         CommandSpec { id: "doc.demo_shapes", label: "Load Shapes Showcase", category: "Document", shortcut: "", description: "Load the Pathfinder & Shapes showcase", params_doc: "{}" }
         CommandSpec { id: "doc.info", label: "Document Info", category: "Document", shortcut: "", description: "Return document dimensions, layer count, and item count", params_doc: "{}" }
@@ -154,17 +164,30 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "transform.translate", label: "Translate", category: "Transform", shortcut: "", description: "Translate selected items by dx, dy", params_doc: "{dx, dy}" }
         CommandSpec { id: "transform.scale", label: "Scale", category: "Transform", shortcut: "", description: "Scale selected items around their center", params_doc: "{sx, sy?}" }
         CommandSpec { id: "transform.rotate", label: "Rotate", category: "Transform", shortcut: "", description: "Rotate selected items in degrees around their center", params_doc: "{deg}" }
+        CommandSpec { id: "transform.flip_h", label: "Flip Horizontal", category: "Transform", shortcut: "", description: "Mirror selected items horizontally", params_doc: "{}" }
+        CommandSpec { id: "transform.flip_v", label: "Flip Vertical", category: "Transform", shortcut: "", description: "Mirror selected items vertically", params_doc: "{}" }
         CommandSpec { id: "style.set_fill", label: "Set Fill", category: "Style", shortcut: "", description: "Set solid fill color or 'none' on selected items", params_doc: "{color}" }
+        CommandSpec { id: "style.set_gradient", label: "Set Gradient Fill", category: "Style", shortcut: "", description: "Apply a linear or radial gradient fill to selected items", params_doc: "{kind?, from, to}" }
         CommandSpec { id: "style.set_stroke", label: "Set Stroke", category: "Style", shortcut: "", description: "Set stroke color and width on selected items", params_doc: "{color, width?}" }
+        CommandSpec { id: "style.set_stroke_style", label: "Set Stroke Cap/Join/Dash", category: "Style", shortcut: "", description: "Configure stroke cap (butt|round|square), join (miter|round|bevel), and dashed toggle", params_doc: "{cap?, join?, dashed?}" }
         CommandSpec { id: "style.set_opacity", label: "Set Opacity", category: "Style", shortcut: "", description: "Set item opacity (0..1)", params_doc: "{opacity}" }
+        CommandSpec { id: "style.set_blend", label: "Set Blend Mode", category: "Style", shortcut: "", description: "Set item blend mode (normal|multiply|screen|overlay|darken|lighten)", params_doc: "{mode}" }
         CommandSpec { id: "arrange.bring_front", label: "Bring to Front", category: "Arrange", shortcut: "Ctrl+]", description: "Move selected item to top of stack", params_doc: "{}" }
         CommandSpec { id: "arrange.send_back", label: "Send to Back", category: "Arrange", shortcut: "Ctrl+[", description: "Move selected item to bottom of stack", params_doc: "{}" }
         CommandSpec { id: "arrange.align", label: "Align", category: "Arrange", shortcut: "", description: "Align selected items (left|center_x|right|top|center_y|bottom)", params_doc: "{mode}" }
+        CommandSpec { id: "arrange.distribute_h", label: "Distribute Horizontally", category: "Arrange", shortcut: "", description: "Evenly distribute 3+ selected items horizontally", params_doc: "{}" }
+        CommandSpec { id: "arrange.distribute_v", label: "Distribute Vertically", category: "Arrange", shortcut: "", description: "Evenly distribute 3+ selected items vertically", params_doc: "{}" }
+        CommandSpec { id: "object.group", label: "Group Selected", category: "Object", shortcut: "Ctrl+G", description: "Group two or more selected items", params_doc: "{}" }
+        CommandSpec { id: "object.ungroup", label: "Ungroup Selected", category: "Object", shortcut: "Ctrl+Shift+G", description: "Ungroup the selected group item", params_doc: "{}" }
         CommandSpec { id: "path.union", label: "Pathfinder Union", category: "Pathfinder", shortcut: "", description: "Unite the first two selected shapes", params_doc: "{}" }
         CommandSpec { id: "path.subtract", label: "Pathfinder Subtract", category: "Pathfinder", shortcut: "", description: "Subtract second selected shape from first", params_doc: "{}" }
         CommandSpec { id: "path.intersect", label: "Pathfinder Intersect", category: "Pathfinder", shortcut: "", description: "Intersect the first two selected shapes", params_doc: "{}" }
         CommandSpec { id: "path.exclude", label: "Pathfinder Exclude", category: "Pathfinder", shortcut: "", description: "XOR exclude the first two selected shapes", params_doc: "{}" }
         CommandSpec { id: "path.offset", label: "Offset Path", category: "Pathfinder", shortcut: "", description: "Offset selected shape outline by delta", params_doc: "{delta}" }
+        CommandSpec { id: "path.simplify", label: "Simplify Path", category: "Pathfinder", shortcut: "", description: "Reduce vertices on selected paths using RDP simplification", params_doc: "{eps?}" }
+        CommandSpec { id: "path.reverse", label: "Reverse Path", category: "Pathfinder", shortcut: "", description: "Reverse subpath winding direction on selected items", params_doc: "{}" }
+        CommandSpec { id: "path.convert_to_path", label: "Convert to Path", category: "Pathfinder", shortcut: "", description: "Convert selected primitive shapes into editable Bezier paths", params_doc: "{}" }
+        CommandSpec { id: "path.outline_stroke", label: "Outline Stroke", category: "Pathfinder", shortcut: "", description: "Expand stroke into a filled outline path", params_doc: "{}" }
         CommandSpec { id: "layer.add", label: "Add Layer", category: "Layers", shortcut: "", description: "Add a new layer and make it active", params_doc: "{name?}" }
         CommandSpec { id: "layer.toggle_visible", label: "Toggle Layer Visibility", category: "Layers", shortcut: "", description: "Show or hide a layer by id", params_doc: "{id}" }
         CommandSpec { id: "layer.toggle_locked", label: "Toggle Layer Lock", category: "Layers", shortcut: "", description: "Lock or unlock a layer by id", params_doc: "{id}" }
@@ -172,6 +195,7 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "view.zoom_out", label: "Zoom Out", category: "View", shortcut: "Ctrl+-", description: "Decrease canvas zoom", params_doc: "{}" }
         CommandSpec { id: "view.zoom_reset", label: "Reset Zoom", category: "View", shortcut: "Ctrl+0", description: "Reset canvas zoom to 100% and center", params_doc: "{}" }
         CommandSpec { id: "view.toggle_grid", label: "Toggle Grid", category: "View", shortcut: "Ctrl+'", description: "Show or hide the canvas grid", params_doc: "{}" }
+        CommandSpec { id: "view.toggle_snap", label: "Toggle Snap to Grid", category: "View", shortcut: "", description: "Enable or disable snapping to the grid", params_doc: "{}" }
     ]
 }
 
@@ -247,6 +271,13 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             if vec_doc.Color.parse(bg_s) is .Some(c) { s.doc.artboards[0].background = c }
             s.selected = []
             s.status_msg = "Created ${s.doc.title} (${vec_geom.fmt_num(w, 0)}x${vec_geom.fmt_num(h, 0)})"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.demo_neon" => {
+            s.record_undo("Load Neon Drive", record_history)
+            s.doc = vec_doc.Document.demo_neon_drive()
+            s.selected = []
+            s.status_msg = "Loaded Neon Drive (${s.doc.items.len()} objects)"
             CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
         }
         "doc.demo_poster" => {
@@ -490,6 +521,20 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             s.status_msg = "Rotated ${vec_geom.fmt_num(deg, 1)} deg"
             CommandResult.success(s.status_msg.clone())
         }
+        "transform.flip_h" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to flip") }
+            s.record_undo("Flip Horizontal", record_history)
+            let n = s.doc.flip_items(s.selected.view_of(), true)
+            s.status_msg = "Flipped $n item(s) horizontally"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "transform.flip_v" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to flip") }
+            s.record_undo("Flip Vertical", record_history)
+            let n = s.doc.flip_items(s.selected.view_of(), false)
+            s.status_msg = "Flipped $n item(s) vertically"
+            CommandResult.success(s.status_msg.clone())
+        }
         "style.set_fill" => {
             if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
             let col_s = param_str(params_json, "color", "#e8573f")
@@ -503,6 +548,27 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             s.status_msg = "Set fill to $col_s"
             CommandResult.success(s.status_msg.clone())
         }
+        "style.set_gradient" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let kind = param_str(params_json, "kind", "linear")
+            let c1 = vec_doc.Color.parse(param_str(params_json, "from", "#ff5e62")) ?? vec_doc.Color.rgb(255, 94, 98)
+            let c2 = vec_doc.Color.parse(param_str(params_json, "to", "#3b82f6")) ?? vec_doc.Color.rgb(59, 130, 246)
+            let stops: Vec<vec_doc.GradStop> = [
+                vec_doc.GradStop { offset: 0.0, color: c1 }
+                vec_doc.GradStop { offset: 1.0, color: c2 }
+            ]
+            let paint = if kind == "radial" {
+                vec_doc.Paint.Radial { grad: vec_doc.RadialGrad { cx: 0.5, cy: 0.5, r: 0.65, fx: 0.4, fy: 0.4, stops } }
+            } else {
+                vec_doc.Paint.Linear { grad: vec_doc.LinearGrad { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0, stops } }
+            }
+            s.record_undo("Set Gradient", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.fill = paint.clone() }
+            }
+            s.status_msg = "Applied $kind gradient fill"
+            CommandResult.success(s.status_msg.clone())
+        }
         "style.set_stroke" => {
             if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
             let col_s = param_str(params_json, "color", "#1e293b")
@@ -513,11 +579,49 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
                     if col_s == "none" || width <= 0.0 {
                         s.doc.items[i].style.stroke = .None
                     } else if vec_doc.Color.parse(col_s) is .Some(c) {
-                        s.doc.items[i].style.stroke = .Some(vec_doc.Stroke.solid(c, width))
+                        if s.doc.items[i].style.stroke is .Some(prev) {
+                            let next = prev.clone()
+                            next.paint = .Solid { color: c }
+                            next.width = width
+                            s.doc.items[i].style.stroke = .Some(next)
+                        } else {
+                            s.doc.items[i].style.stroke = .Some(vec_doc.Stroke.solid(c, width))
+                        }
                     }
                 }
             }
             s.status_msg = "Updated stroke ($col_s, ${vec_geom.fmt_num(width, 1)} px)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "style.set_stroke_style" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let cap_s = param_str(params_json, "cap", "")
+            let join_s = param_str(params_json, "join", "")
+            let dashed = param_bool(params_json, "dashed", false)
+            let set_dash = params_json.contains("dashed")
+            s.record_undo("Update Stroke Style", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let st = s.doc.items[i].style.stroke.clone() ?? vec_doc.Stroke.solid(vec_doc.Color.rgb(226, 232, 240), 2.0)
+                    match cap_s {
+                        "butt" => st.cap = .Butt
+                        "round" => st.cap = .Round
+                        "square" => st.cap = .Square
+                        _ => ()
+                    }
+                    match join_s {
+                        "miter" => st.join = .Miter
+                        "round" => st.join = .Round
+                        "bevel" => st.join = .Bevel
+                        _ => ()
+                    }
+                    if set_dash {
+                        st.dash = if dashed { [8.0, 5.0] } else { [] }
+                    }
+                    s.doc.items[i].style.stroke = .Some(st)
+                }
+            }
+            s.status_msg = "Updated stroke cap/join/dash"
             CommandResult.success(s.status_msg.clone())
         }
         "style.set_opacity" => {
@@ -528,6 +632,25 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
                 if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.opacity = op }
             }
             s.status_msg = "Set opacity to ${(op * 100.0 + 0.5).to_u64()}%"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "style.set_blend" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let mode_s = param_str(params_json, "mode", "normal")
+            let mode = match mode_s {
+                "normal" => vec_doc.BlendMode.Normal
+                "multiply" => vec_doc.BlendMode.Multiply
+                "screen" => vec_doc.BlendMode.Screen
+                "overlay" => vec_doc.BlendMode.Overlay
+                "darken" => vec_doc.BlendMode.Darken
+                "lighten" => vec_doc.BlendMode.Lighten
+                _ => return CommandResult.failure("Unknown blend mode: $mode_s")
+            }
+            s.record_undo("Set Blend Mode", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.blend = mode }
+            }
+            s.status_msg = "Set blend mode to $mode_s"
             CommandResult.success(s.status_msg.clone())
         }
         "arrange.bring_front" => {
@@ -560,6 +683,39 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
             s.status_msg = "Aligned $n item(s) ($mode_s)"
             CommandResult.success(s.status_msg.clone())
         }
+        "arrange.distribute_h" => {
+            if s.selected.len() < 3 { return CommandResult.failure("Distribute requires at least 3 selected items") }
+            s.record_undo("Distribute Horizontally", record_history)
+            let n = s.doc.distribute_items(s.selected.view_of(), true)
+            s.status_msg = "Distributed $n item(s) horizontally"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "arrange.distribute_v" => {
+            if s.selected.len() < 3 { return CommandResult.failure("Distribute requires at least 3 selected items") }
+            s.record_undo("Distribute Vertically", record_history)
+            let n = s.doc.distribute_items(s.selected.view_of(), false)
+            s.status_msg = "Distributed $n item(s) vertically"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "object.group" => {
+            if s.selected.len() < 2 { return CommandResult.failure("Select at least 2 items to group") }
+            s.record_undo("Group", record_history)
+            if s.doc.group_items(s.selected.view_of()) is .Some(gid) {
+                s.selected = [gid]
+                s.status_msg = "Grouped into #$gid"
+                return CommandResult.success(s.status_msg.clone(), "{\"id\":$gid}")
+            }
+            CommandResult.failure("Could not group selected items")
+        }
+        "object.ungroup" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select a group to ungroup") }
+            s.record_undo("Ungroup", record_history)
+            let kids = s.doc.ungroup_item(s.selected[0])
+            if kids.is_empty() { return CommandResult.failure("Selected item is not a group") }
+            s.selected = kids
+            s.status_msg = "Ungrouped ${s.selected.len()} items"
+            CommandResult.success(s.status_msg.clone())
+        }
         "path.union" => s.apply_boolean(.Union, "Union", record_history)
         "path.subtract" => s.apply_boolean(.Subtract, "Subtract", record_history)
         "path.intersect" => s.apply_boolean(.Intersect, "Intersect", record_history)
@@ -577,6 +733,40 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
                 }
             }
             s.status_msg = "Offset path by ${vec_geom.fmt_num(delta, 1)} px"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "path.simplify" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item to simplify") }
+            let eps = std.f64.max(0.2, param_f64(params_json, "eps", 2.0))
+            s.record_undo("Simplify Path", record_history)
+            let count: u64 = 0
+            for id in s.selected { if s.doc.simplify_path(id, eps) { count += 1 } }
+            s.status_msg = "Simplified $count path(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "path.reverse" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item to reverse") }
+            s.record_undo("Reverse Path", record_history)
+            let count: u64 = 0
+            for id in s.selected { if s.doc.reverse_path(id) { count += 1 } }
+            s.status_msg = "Reversed $count path(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "path.convert_to_path" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item to convert") }
+            s.record_undo("Convert to Path", record_history)
+            let count: u64 = 0
+            for id in s.selected { if s.doc.convert_to_path(id) { count += 1 } }
+            s.status_msg = "Converted $count shape(s) to editable path"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "path.outline_stroke" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select a stroked item first") }
+            s.record_undo("Outline Stroke", record_history)
+            let count: u64 = 0
+            for id in s.selected { if s.doc.outline_stroke(id) { count += 1 } }
+            if count == 0 { return CommandResult.failure("Selected item has no stroke to outline") }
+            s.status_msg = "Outlined stroke on $count item(s)"
             CommandResult.success(s.status_msg.clone())
         }
         "layer.add" => {
@@ -622,6 +812,11 @@ pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", rec
         "view.toggle_grid" => {
             s.show_grid = !s.show_grid
             s.status_msg = if s.show_grid { "Grid enabled" } else { "Grid hidden" }
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.toggle_snap" => {
+            s.snap_to_grid = !s.snap_to_grid
+            s.status_msg = if s.snap_to_grid { "Snap to grid enabled" } else { "Snap to grid off" }
             CommandResult.success(s.status_msg.clone())
         }
         _ => CommandResult.failure("Unknown command: $cmd_id")

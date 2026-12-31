@@ -1,4 +1,4 @@
-/// `hvector_ui` entry point: native GPU PoraUI editor window, `--scene`/`--snap` capture, and `--debug` live hook.
+/// `hvector_ui` entry point: native GPU PoraUI desktop editor, full-resolution GPU-textured `--snap` capture, and `--debug` live hook.
 namespace hvector_ui
 
 pub const VERSION: str = "0.1.0"
@@ -10,6 +10,96 @@ priv fn wants_capture(args: Vec<str>) -> bool {
         }
     }
     false
+}
+
+priv fn flag_after(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn parse_size(raw: str) -> (u64, u64) {
+    let parts = raw.split("x")
+    if parts.len() == 2 {
+        let w = (try std.text.parse_u64(parts[0])).ok() ?? 1280
+        let h = (try std.text.parse_u64(parts[1])).ok() ?? 800
+        if w >= 320 && h >= 240 { return (w, h) }
+    }
+    (1280, 800)
+}
+
+/// Full-resolution GPU-textured headless snapshot renderer:
+/// opens a headless GPU window, rasterizes the scene's active artboard at crisp resolution with `vec_render`,
+/// uploads the RGBA8 buffer via `sh.upload_image`, presents offscreen, reads back pixels, and saves PNG.
+priv fn run_headless_snap(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    if args.contains("--list-scenes") {
+        for sc in SCENES {
+            std.sys.Stdio.write_out("$sc\n") catch { e => std.sys.Stdio.eprintln("stdout: ${e.kind}") }
+        }
+        return 0
+    }
+    let sc_name = flag_after(args, "--scene") ?? "canvas"
+    let theme_arg = flag_after(args, "--theme") ?? (if sc_name == "canvas_light" { "light" } else { "dark" })
+    let dark = theme_arg == "dark" || sc_name == "dark"
+    let (w, h) = if flag_after(args, "--size") is .Some(sz) { parse_size(sz) } else { (1280u64, 800u64) }
+    let snap_path = flag_after(args, "--snap") ?? ""
+    if snap_path.is_empty() {
+        std.sys.Stdio.eprintln("usage: hvector_ui --scene NAME [--theme dark|light] [--size WxH] --snap OUT.png")
+        return 2
+    }
+
+    let ui_theme = if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    let sh = ui.Window.open(w.to_f32(), h.to_f32(), "Blood Vector", ui_theme, .Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("error: failed to open headless GPU surface")
+        return 2
+    }
+    defer sh.close()
+
+    let model = scene(sc_name, dark)
+    model.win_w = w.to_f32()
+    model.win_h = h.to_f32()
+
+    // Rasterize real full-resolution anti-aliased artwork and upload to GPU texture
+    let ab = model.session.doc.primary_artboard()
+    let rw = std.num.clamp((ab.width * 1.5).to_u64(), 128u64, 1200u64)
+    let rh = std.num.clamp((ab.height * 1.5).to_u64(), 128u64, 1200u64)
+    let rendered = vec_render.render_document(model.session.doc, vec_render.RenderOptions { width: rw, height: rh })
+    let tex_id = sh.upload_image(rendered.pixels.view_of(), rendered.width, rendered.height)
+    model.canvas_image = tex_id
+    model.dirty_canvas = false
+
+    let sc = ui.Scene.new<Msg>(w.to_f32(), h.to_f32())
+    sc.set_pixel_scale(1.0)
+    sc.input(mut model, .Tick(1_000_000_000))
+    for _ in 0..2u64 {
+        sc.invalidate()
+        let kind = sc.step_host_with(model, mut sh) { st, mut v => ui.App.draw(st, mut v) }
+        let _ = sh.present_offscreen(mut sc, kind, false)
+    }
+
+    let dim = sh.pixel_size()
+    let total = dim.w.to_u64() * dim.h.to_u64() * 4
+    let buf = Vec.filled<u8>(total, 0u8)
+    let slice = buf.items.slice_mut(0, total)
+    let n = sh.read_pixels(mut slice)
+    if n != total {
+        std.sys.Stdio.eprintln("error: incomplete GPU readback ($n of $total bytes)")
+        return 1
+    }
+    poraui.capture.to_straight_rgba(mut slice, poraui.capture.readback_encoding())
+    let img = image.Image { w: dim.w, h: dim.h, pixels: buf }
+    let png = image.png_encode(img) catch { _ => {
+        std.sys.Stdio.eprintln("error: PNG encode failed")
+        return 1
+    } }
+    std.sys.Fs.write(snap_path, png) catch { _ => {
+        std.sys.Stdio.eprintln("error: cannot write $snap_path")
+        return 1
+    } }
+    sh.release_image(tex_id)
+    0
 }
 
 priv fn first_file_arg(args: Vec<str>) -> Option<str> {
@@ -44,19 +134,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
         if wants_capture(args) {
-            return poraui.capture.command<Model, Msg>(
-                "Blood Vector",
-                poraui.capture.Size { width: 1280, height: 800 },
-                SCENES,
-            ) { o =>
-                let dark = o.dark || o.scene == "dark"
-                let m = scene(o.scene, dark)
-                if o.size is .Some(sz) {
-                    m.win_w = sz.width.to_f32()
-                    m.win_h = sz.height.to_f32()
-                }
-                m
-            }
+            return run_headless_snap(args)
         }
         if command_line.standard(command_line.About { name: "hvector_ui", version: VERSION, line: "Native GPU vector graphics editor window (port of VectorCraft)", serves: false, window: true }, args) is .Some(code) {
             return code
@@ -71,12 +149,12 @@ pub fn main() -> u8 {
         let initial_doc = if first_file_arg(args) is .Some(path) {
             load_file(path) catch {
                 vec_io.IoError { why } => {
-                    std.sys.Stdio.eprintln("warning: $why — opening demo poster")
-                    vec_doc.Document.demo_poster()
+                    std.sys.Stdio.eprintln("warning: $why — opening Neon Drive")
+                    vec_doc.Document.demo_neon_drive()
                 }
             }
         } else {
-            vec_doc.Document.demo_poster()
+            vec_doc.Document.demo_neon_drive()
         }
         let s = Model.new(initial_doc, true)
         let last_dark = s.dark
@@ -102,6 +180,7 @@ pub fn main() -> u8 {
                     s.canvas_image = news.images[0]
                     changed = true
                 }
+                if s.process_pending_io() { changed = true }
                 let wish = ui_debug.Wish {}
                 if !s.release_images.is_empty() {
                     wish.release = std.mem.replace(mut s.release_images, [])
@@ -113,8 +192,8 @@ pub fn main() -> u8 {
                 if s.dirty_canvas {
                     s.dirty_canvas = false
                     let ab = s.session.doc.primary_artboard()
-                    let rw = std.num.clamp(ab.width.to_u64(), 64u64, 1200u64)
-                    let rh = std.num.clamp(ab.height.to_u64(), 64u64, 900u64)
+                    let rw = std.num.clamp((ab.width * 1.5).to_u64(), 128u64, 1200u64)
+                    let rh = std.num.clamp((ab.height * 1.5).to_u64(), 128u64, 1200u64)
                     let rendered = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: rw, height: rh })
                     wish.images.push(ui_debug.Pixels { rgba: rendered.pixels, wide: rendered.width, high: rendered.height })
                 }

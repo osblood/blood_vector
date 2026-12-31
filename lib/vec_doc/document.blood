@@ -22,9 +22,14 @@ pub fn ShapeKind.to_path(k: ShapeKind) -> vec_geom.Path {
         .Star { cx, cy, outer_r, inner_r, points, rotation_deg } => vec_geom.Path.star(cx, cy, outer_r, inner_r, points, rotation_deg)
         .Line { x1, y1, x2, y2 } => vec_geom.Path.line_seg(x1, y1, x2, y2)
         .Path { path } => path.clone()
-        .Text { x, y, content, font_size, .. } => {
-            let w = std.f64.max(font_size * 0.6 * content.len().to_f64(), font_size)
-            vec_geom.Path.rect(x, y - font_size * 0.85, w, font_size * 1.1)
+        .Text { x, y, content, font_size, align, .. } => {
+            let w = std.f64.max(font_size * 0.65 * content.len().to_f64(), font_size)
+            let tx = match align {
+                .Center => x - w * 0.5
+                .End => x - w
+                .Start => x
+            }
+            vec_geom.Path.rect(tx, y - font_size * 0.85, w, font_size * 1.1)
         }
         .Group { .. } => vec_geom.Path.new()
     }
@@ -300,6 +305,149 @@ pub fn Document.align_items(mut d: Document, ids: [u64], mode: AlignMode) -> u64
         }
     }
     moved
+}
+
+/// Distribute 3+ selected items evenly along the horizontal or vertical axis by center.
+pub fn Document.distribute_items(mut d: Document, ids: [u64], horizontal: bool) -> u64 {
+    let entries: Vec<(u64, f64)> = []
+    for id in ids {
+        if d.find_item_idx(id) is .Some(i) {
+            let b = d.items[i].bounds()
+            if !b.is_empty() {
+                let c = b.center()
+                entries.push((id, if horizontal { c.x } else { c.y }))
+            }
+        }
+    }
+    let n = entries.len()
+    if n < 3 { return 0 }
+    // Sort by coordinate ascending
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if entries[j].1 < entries[i].1 {
+                let tmp = entries[i]
+                entries[i] = entries[j]
+                entries[j] = tmp
+            }
+        }
+    }
+    let first_v = entries[0].1
+    let last_v = entries[n - 1].1
+    let step = (last_v - first_v) / (n - 1).to_f64()
+    let moved: u64 = 0
+    for k in 1..(n - 1) {
+        let target = first_v + step * k.to_f64()
+        let delta = target - entries[k].1
+        if std.f64.abs(delta) > 1.0e-6 {
+            if d.find_item_idx(entries[k].0) is .Some(idx) {
+                let tf = if horizontal { vec_geom.Affine.translate(delta, 0.0) } else { vec_geom.Affine.translate(0.0, delta) }
+                d.items[idx].transform = tf.mul(d.items[idx].transform)
+                moved += 1
+            }
+        }
+    }
+    moved
+}
+
+/// Flip selected items horizontally or vertically around their combined bounding-box center.
+pub fn Document.flip_items(mut d: Document, ids: [u64], horizontal: bool) -> u64 {
+    let ref_box = vec_geom.Rect.empty()
+    for id in ids {
+        if d.find_item_idx(id) is .Some(i) {
+            ref_box = ref_box.union(d.items[i].bounds())
+        }
+    }
+    if ref_box.is_empty() { return 0 }
+    let ctr = ref_box.center()
+    let sx = if horizontal { -1.0 } else { 1.0 }
+    let sy = if horizontal { 1.0 } else { -1.0 }
+    let tf = vec_geom.Affine.scale_at(sx, sy, ctr)
+    let moved: u64 = 0
+    for id in ids {
+        if d.find_item_idx(id) is .Some(i) {
+            d.items[i].transform = tf.mul(d.items[i].transform)
+            moved += 1
+        }
+    }
+    moved
+}
+
+/// Convert any shape item into an editable Bezier Path with its transform baked in.
+pub fn Document.convert_to_path(mut d: Document, id: u64) -> bool {
+    let .Some(i) = d.find_item_idx(id) else { return false }
+    let wp = d.items[i].world_path()
+    if wp.is_empty() { return false }
+    d.items[i].kind = .Path { path: wp }
+    d.items[i].transform = vec_geom.Affine.identity()
+    true
+}
+
+/// Reverse the subpath direction of an item (converting it to a Path if needed).
+pub fn Document.reverse_path(mut d: Document, id: u64) -> bool {
+    let .Some(i) = d.find_item_idx(id) else { return false }
+    let wp = d.items[i].world_path()
+    if wp.is_empty() { return false }
+    d.items[i].kind = .Path { path: wp.reverse() }
+    d.items[i].transform = vec_geom.Affine.identity()
+    true
+}
+
+/// Simplify an item's path with Ramer-Douglas-Peucker tolerance `eps`.
+pub fn Document.simplify_path(mut d: Document, id: u64, eps: f64 = 1.5) -> bool {
+    let .Some(i) = d.find_item_idx(id) else { return false }
+    let wp = d.items[i].world_path()
+    if wp.is_empty() { return false }
+    let simp = wp.simplify(eps, 0.25)
+    if simp.is_empty() { return false }
+    d.items[i].kind = .Path { path: simp }
+    d.items[i].transform = vec_geom.Affine.identity()
+    true
+}
+
+/// Convert a stroked shape's outline into a filled path expanded by half the stroke width.
+pub fn Document.outline_stroke(mut d: Document, id: u64) -> bool {
+    let .Some(i) = d.find_item_idx(id) else { return false }
+    let .Some(st) = d.items[i].style.stroke.clone() else { return false }
+    if st.width <= 0.0 { return false }
+    let wp = d.items[i].world_path()
+    let expanded = vec_geom.path_offset(wp, st.width * 0.5)
+    if expanded.is_empty() { return false }
+    d.items[i].kind = .Path { path: expanded }
+    d.items[i].transform = vec_geom.Affine.identity()
+    d.items[i].style.fill = st.paint
+    d.items[i].style.stroke = .None
+    true
+}
+
+/// Create a Group item referencing `ids`.
+pub fn Document.group_items(mut d: Document, ids: [u64]) -> Option<u64> {
+    if ids.len < 2 { return .None }
+    let valid: Vec<u64> = []
+    for id in ids {
+        if d.find_item_idx(id).is_some() { valid.push(id) }
+    }
+    if valid.len() < 2 { return .None }
+    let gid = d.alloc_id()
+    let layer_id = d.active_layer
+    d.items.push(Item {
+        id: gid
+        name: "Group #$gid"
+        kind: .Group { children: valid }
+        style: Style {}
+        layer_id
+    })
+    .Some(gid)
+}
+
+/// Dissolve a Group item, returning its child item IDs.
+pub fn Document.ungroup_item(mut d: Document, id: u64) -> Vec<u64> {
+    let .Some(i) = d.find_item_idx(id) else { return [] }
+    let children: Vec<u64> = match d.items[i].kind.clone() {
+        .Group { children, .. } => children
+        _ => return []
+    }
+    let _ = d.remove_item(id)
+    children
 }
 
 /// Apply a Pathfinder boolean operation to two items, creating a new Path item and removing the originals.

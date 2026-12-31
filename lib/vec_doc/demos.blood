@@ -134,3 +134,113 @@ pub fn Document.demo_shapes() -> Document {
     let _ = d.add_item("Bezier Wave", .Path { path: wave }, Style { fill: .None, stroke: .Some(dashed) })
     d
 }
+
+/// Neon Drive synthwave poster inspired by VectorCraft's signature showcase:
+/// cosmic-to-magenta sky, starfield, segmented glowing sun, jagged mountains, perspective neon laser grid, and bold title.
+pub fn Document.demo_neon_drive() -> Document {
+    let d = Document.new("neon-drive.bvec", 600.0, 700.0)
+    d.artboards[0].background = Color.rgb(10, 6, 28)
+    d.layers = [
+        Layer { id: 1, name: "Sky & Sun", color_hex: "#ff3b9a" }
+        Layer { id: 2, name: "Mountains & Grid", color_hex: "#8b5cf6" }
+        Layer { id: 3, name: "Title & Glow", color_hex: "#38bdf8" }
+    ]
+    d.active_layer = 1
+
+    // Deep cosmic-to-magenta sky gradient
+    let sky_grad = LinearGrad {
+        x1: 300.0, y1: 0.0, x2: 300.0, y2: 410.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(10, 6, 36) }
+            GradStop { offset: 0.34, color: Color.rgb(45, 14, 92) }
+            GradStop { offset: 0.68, color: Color.rgb(142, 26, 152) }
+            GradStop { offset: 1.0, color: Color.rgb(255, 62, 165) }
+        ]
+    }
+    let _ = d.add_item("Sky", .Rect { x: 0.0, y: 0.0, w: 600.0, h: 415.0 }, Style { fill: .Linear { grad: sky_grad } })
+
+    // Crisp starfield
+    let stars: [(f64, f64, f64); 12] = [
+        (52.0, 38.0, 2.2), (124.0, 64.0, 2.8), (218.0, 32.0, 2.0), (344.0, 28.0, 2.5),
+        (462.0, 44.0, 3.0), (548.0, 62.0, 2.2), (86.0, 148.0, 2.4), (512.0, 156.0, 2.6),
+        (44.0, 212.0, 1.8), (558.0, 224.0, 2.0), (164.0, 198.0, 1.9), (446.0, 194.0, 2.1),
+    ]
+    for i in 0..stars.len() {
+        let (sx, sy, sr) = stars[i]
+        let _ = d.add_item("Star ${i + 1}", .Ellipse { cx: sx, cy: sy, rx: sr, ry: sr }, Style.filled(Color.rgb(248, 240, 255)))
+    }
+
+    // Glowing sunset sun disc
+    let sun_grad = LinearGrad {
+        x1: 300.0, y1: 210.0, x2: 300.0, y2: 415.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(255, 228, 92) }
+            GradStop { offset: 0.45, color: Color.rgb(255, 134, 62) }
+            GradStop { offset: 0.85, color: Color.rgb(255, 58, 128) }
+            GradStop { offset: 1.0, color: Color.rgb(218, 34, 130) }
+        ]
+    }
+    let _ = d.add_item("Neon Sun", .Ellipse { cx: 300.0, cy: 325.0, rx: 112.0, ry: 112.0 }, Style { fill: .Linear { grad: sun_grad } })
+
+    // Synthwave horizontal scanline slices across lower sun
+    let slices: [(f64, f64); 5] = [(322.0, 5.0), (340.0, 7.0), (358.0, 9.0), (378.0, 11.0), (398.0, 12.0)]
+    for i in 0..slices.len() {
+        let (sy, sh) = slices[i]
+        let _ = d.add_item("Sun Cut ${i + 1}", .Rect { x: 175.0, y: sy, w: 250.0, h: sh }, Style.filled(Color.rgb(168, 32, 148)))
+    }
+
+    // Layer 2: Mountains & Perspective Neon Laser Grid
+    d.active_layer = 2
+    let mtn_left = vec_geom.Path.parse_svg_d("M0 370 L68 308 L128 340 L188 292 L248 415 L0 415 Z")
+    let _ = d.add_item("West Peaks", .Path { path: mtn_left }, Style.fill_and_stroke(Color.rgb(34, 13, 68), Color.rgb(216, 70, 239), 1.8))
+
+    let mtn_right = vec_geom.Path.parse_svg_d("M352 415 L418 286 L478 336 L534 298 L600 356 L600 415 Z")
+    let _ = d.add_item("East Peaks", .Path { path: mtn_right }, Style.fill_and_stroke(Color.rgb(34, 13, 68), Color.rgb(216, 70, 239), 1.8))
+
+    // Deep floor backdrop
+    let floor_grad = LinearGrad {
+        x1: 300.0, y1: 415.0, x2: 300.0, y2: 700.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(38, 12, 74) }
+            GradStop { offset: 0.25, color: Color.rgb(18, 7, 42) }
+            GradStop { offset: 1.0, color: Color.rgb(8, 4, 22) }
+        ]
+    }
+    let _ = d.add_item("Grid Floor", .Rect { x: 0.0, y: 415.0, w: 600.0, h: 285.0 }, Style { fill: .Linear { grad: floor_grad } })
+
+    // Horizon glow bar
+    let _ = d.add_item("Horizon", .Line { x1: 0.0, y1: 415.0, x2: 600.0, y2: 415.0 }, Style.stroked(Color.rgb(255, 110, 210), 2.5))
+
+    // Horizontal perspective grid lines (exponentially spaced toward viewer)
+    let hy_list: [f64; 10] = [424.0, 435.0, 449.0, 466.0, 487.0, 513.0, 545.0, 584.0, 632.0, 688.0]
+    let grid_p = vec_geom.Path.new()
+    for hy in hy_list {
+        grid_p.move_to(0.0, hy)
+        grid_p.line_to(600.0, hy)
+    }
+    // Radiating perspective rays from vanishing point (300, 380)
+    let rays: [f64; 13] = [-360.0, -240.0, -140.0, -60.0, 10.0, 95.0, 300.0, 505.0, 590.0, 660.0, 740.0, 840.0, 960.0]
+    for rx in rays {
+        // Intersect ray from (300, 378) -> (rx, 700) with horizon y = 415
+        let t = (415.0 - 378.0) / (700.0 - 378.0)
+        let hx = 300.0 + (rx - 300.0) * t
+        grid_p.move_to(hx, 415.0)
+        grid_p.line_to(rx, 700.0)
+    }
+    let _ = d.add_item("Laser Grid", .Path { path: grid_p }, Style.stroked(Color.rgb(255, 46, 151), 1.6))
+
+    // Layer 3: Title & Glow
+    d.active_layer = 3
+    let glow = RadialGrad {
+        cx: 300.0, cy: 132.0, r: 220.0, fx: 300.0, fy: 132.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgba(255, 70, 210, 130) }
+            GradStop { offset: 0.65, color: Color.rgba(140, 40, 220, 45) }
+            GradStop { offset: 1.0, color: Color.rgba(140, 40, 220, 0) }
+        ]
+    }
+    let _ = d.add_item("Title Glow", .Ellipse { cx: 300.0, cy: 132.0, rx: 240.0, ry: 68.0 }, Style { fill: .Radial { grad: glow } })
+    let _ = d.add_item("Neon Title", .Text { x: 300.0, y: 148.0, content: "NEON DRIVE", font_size: 62.0, bold: true, align: .Center }, Style.filled(Color.rgb(255, 245, 255)))
+    let _ = d.add_item("Subtitle", .Text { x: 300.0, y: 184.0, content: "VECTOR  BLOOD  PURE", font_size: 15.0, bold: false, align: .Center }, Style.filled(Color.rgb(190, 220, 255)))
+    d
+}
