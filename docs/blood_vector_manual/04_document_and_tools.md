@@ -80,7 +80,7 @@ The **Color** tab embeds PoraUI's native color widgets (`poraui.color_area`, `po
 - **Boards Tab:** Add, duplicate, select, or delete artboards, apply quick size presets (`800×600`, `600×700`, `1080×1080`), and set per-artboard background colors.
 - **PoraUI File Browser (`Open`, `Save As`, `Export Artwork`):** Features a `Places` sidebar (`Home`, `Desktop`, `Documents`, `Downloads`, `Pictures`), `Recent` files list, parent folder button, clickable `poraui.breadcrumbs`, live `poraui.search_field` filtering, `poraui.list_box` directory view showing folders and supported vector files (`.bvec`, `.bvecz`, `.svg`), and overwrite warnings when replacing an existing file.
 - **Unsaved Changes Guard:** Attempting to load a demo preset while the active document has unsaved edits (`dirty == true`) opens a confirmation modal (`Don't Save`, `Cancel`, `Save…`) before discarding work.
-- **Light / Dark Theme Persistence:** `hvector_ui` defaults to Light appearance and persists every toggle immediately to `$PATH_VAR/studio_theme.txt` (falling back to `$HOME/hero/var/studio_theme.txt`). Recent file paths are persisted in `$PATH_VAR/hvector_ui_recent.txt`.
+- **Light / Dark:** one setting for all Blood windows, kept in `~/.config/hero-blood/theme.env` (`THEME_DARK=true` or `false`). Recent file paths are kept in `$PATH_VAR/hvector_ui_recent.txt`.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 8: Native PoraUI Open Vector File browser modal with Places sidebar, Recent list, breadcrumb path bar, and live filename filtering." -->
 ![Open Vector File Browser Modal](img/open_modal_light.png)

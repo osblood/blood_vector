@@ -120,7 +120,7 @@ Keyboard shortcuts are automatically suppressed while any modal, dropdown menu, 
 | `hvector: command not found` or `hvector_ui: command not found` | `~/hero/bin` is not in your shell `PATH` or binaries have not been installed | Run `make install` in the repo and add `export PATH="$HOME/hero/bin:$PATH"` to your shell profile |
 | Pathfinder booleans (`Unite`, `Subtract`, `Intersect`, `Exclude`) or **Live Blend** are disabled | These operations require at least two selected shapes | Select two overlapping shapes (or use `⌘A` when testing on a two-shape canvas) and retry |
 | Shortcuts (`V`, `R`, `⌘Z`) do not trigger while editing | A dropdown menu, modal dialog, or the Command Palette (`⌘K`) is open | Press `Esc` or click outside the popover to return focus to the canvas |
-| Studio opens in Light mode after restarting or ignores theme preference | `$PATH_VAR/studio_theme.txt` is missing or not writable | Ensure `$PATH_VAR` (default `~/hero/var`) exists and is writable; click the Light/Dark icon in the top bar once to persist |
+| The theme changes by itself, or is not kept | All Blood windows share `~/.config/hero-blood/theme.env` | Click the Light/Dark icon in the top bar once. When it is not kept, check that the file is no symlink and can be written |
 | Imported `.svg` looks slightly different in font rendering | Raster previews draw built-in geometric stroke glyphs without external system fonts | Export to `.svg` or `.pdf` for native text elements, or convert stylized display text via `Path → Convert to Path` |
 | `hvector try` reports connection refused | The headless RPC server is not running on the target socket | Start it first with `hvector --server` (or `hvector --start`) before calling `hvector try` |
 <!-- mdbooklet:avoid-break-end -->

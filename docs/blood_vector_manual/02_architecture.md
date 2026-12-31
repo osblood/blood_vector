@@ -54,7 +54,7 @@ Each layer depends strictly on packages below it and never pulls UI or GPU libra
 <!-- mdbooklet:avoid-break-start -->
 | File | Responsibility |
 |---|---|
-| `ui/main.blood` | Entry point, `--snap` headless GPU capture, `IoJob` filesystem executor, `$PATH_VAR/studio_theme.txt` and recent-files persistence |
+| `ui/main.blood` | Entry point, `--snap` headless GPU capture, `IoJob` filesystem executor, the shared light/dark setting (`command_line.Shade`) and recent-files persistence |
 | `ui/window.blood` | `Model`, `Msg`, `update_model`, `studio_theme`, header, options bar, tool rail, `Props` inspector, split dock, and named `scene()` builders |
 | `ui/menus.blood` | Desktop menu bar (`File \| Edit \| Object \| Path \| Effect \| View`), `poraui.popover` dropdowns, compact `studio_btn` / `slim_slider` helpers, and `declare_keys` shortcuts |
 | `ui/panels.blood` | Top dock tabs (`FX`, `Color`, `Boards`) and always-visible bottom dock tabs (`Layers`, `History`) |
