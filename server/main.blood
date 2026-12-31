@@ -50,14 +50,14 @@ priv fn serve_loop(
     state: view std.sync.Mutex<WorkspaceState>,
     bus: rpcbin.Bus,
     watch: std.sys.SignalWatcher,
-) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } {
+) -> u8 needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } {
     provide { RpcApp(state) } {
         rpcbin.serve_until_told(server, bus, watch)
     }
 }
 
 priv fn serve_as(service_name: str, ab: command_line.About) -> u8
-    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     // Open stop_signals before any fork/server threads so SIGTERM/SIGINT cleanly remove rpc_bin.sock.
     let watch = rpcbin.stop_signals() catch { e => {
@@ -83,7 +83,7 @@ priv fn serve_as(service_name: str, ab: command_line.About) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Inside } {
         let args = std.os.args()
         let ab = about_info(carried())
         if command_line.standard(ab, args) is .Some(code) { return code }
