@@ -402,3 +402,27 @@ test "keyboard shortcuts switch tools, swap fill/stroke, and open Command Palett
     let _ = h.settle(30)
     assert h.model.palette.overlay.open
 }
+
+test "dock_back button appears when dock_enabled and writes focus dock request" {
+    let h = open_harness("canvas", false)
+    assert h.find("root_stack/shell/header/dock_back").is_none()
+
+    h.model.dock_enabled = true
+    h.redraw()
+    assert h.find("root_stack/shell/header/dock_back").is_some()
+    assert h.click("root_stack/shell/header/dock_back/action")
+    h.redraw()
+    assert h.model.dock_back_pending
+
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let dock_dir = "$var_dir/navigator/test_vector_dock"
+        if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? }
+        defer { try { if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dock_dir: $kind") } }
+        assert write_focus_dock_request_to(dock_dir, "Blood Vector") == ""
+        let entries = std.sys.Fs.list(dock_dir)?
+        assert entries.len() == 1 && entries[0].name.ends_with(".json")
+        let body = std.sys.Fs.read_text(std.path.join(dock_dir, entries[0].name))?
+        assert body.contains("\"kind\":\"focus\"") && body.contains("Blood Vector")
+    }
+}
