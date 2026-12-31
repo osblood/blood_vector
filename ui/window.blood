@@ -107,6 +107,8 @@ pub struct Model {
     pub toasts: Vec<poraui.Toast> = []
     pub next_toast_id: u64 = 1
     pub pending_io: Option<IoJob> = .None
+    pub dock_enabled: bool = false
+    pub dock_back_pending: bool = false
 }
 
 priv fn make_command_palette() -> (poraui.PickerState, Vec<str>) {
@@ -501,6 +503,7 @@ pub enum Msg {
     OpenPalette
     PaletteEvent { event: poraui.PickerEvent }
     DismissToast { key: str }
+    DockBack
     CanvasInput { event: ui.InputEvent }
 }
 
@@ -697,6 +700,11 @@ priv fn draw_header(s: Model, mut v: ui.View<Msg>) {
         poraui.button(mut v, "btn_zrst", "${zoom_pct}%", t, studio_btn(.Ghost), .ZoomReset)
         poraui.button(mut v, "btn_zin", "Zoom In", t, icon_btn(.Ghost, .ZoomIn), .ZoomIn)
         poraui.separator(mut v, "sep_theme", .Vertical, t)
+
+        if s.dock_enabled {
+            poraui.button(mut v, "dock_back", "Back to Blood OS", t, studio_btn(.Secondary, .Some(.ArrowLeft)), .DockBack)
+            v.spacer("after_dock", .Fixed(6.0), .Hug)
+        }
 
         poraui.button(mut v, "btn_cmd", "Commands", t, icon_btn(.Ghost, .Command), .OpenPalette)
         poraui.button(mut v, "btn_theme", if s.dark { "Light" } else { "Dark" }, t, icon_btn(.Ghost, if s.dark { .Sun } else { .Moon }), .ToggleTheme)
@@ -1341,6 +1349,9 @@ pub fn update_model(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleTheme => {
             s.dark = !s.dark
             s.theme = studio_theme(s.dark)
+        }
+        .DockBack => {
+            s.dock_back_pending = true
         }
         .SwitchTopTab { nav } => { s.top_tab = nav.focus(mut cmds) }
         .SwitchBottomTab { nav } => { s.bottom_tab = nav.focus(mut cmds) }
