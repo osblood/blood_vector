@@ -153,18 +153,22 @@ pub fn menu_items(s: Model, menu: u64) -> Vec<MenuItem> {
             run("Reverse Path Direction", "path.reverse", !has_sel),
         ]
         // Effect
-        4 => [
-            go("Create Live Blend", .ApplyLiveBlend, "", !has_two),
-            go("Radial Repeat (Mandala)", .ApplyRadialRepeat, "", !has_sel),
-            go("Grid Repeat", .ApplyGridRepeat, "", !has_sel),
-            go("Apply Envelope Warp", .ApplyEnvelopeWarp, "", !has_sel),
-            line(),
-            go("Toggle Outer Glow", .SetOuterGlowEnabled { enabled: true }, "", !has_sel),
-            go("Toggle Drop Shadow", .SetDropShadowEnabled { enabled: true }, "", !has_sel),
-            line(),
-            go("Add Artboard", .RunCmd { id: "artboard.add", params: "{}" }),
-            go("Duplicate Artboard", .RunCmd { id: "artboard.duplicate", params: "{}" }),
-        ]
+        4 => {
+            let glow_on = if s.selected_item() is .Some(it) { it.style.outer_glow.enabled } else { false }
+            let shadow_on = if s.selected_item() is .Some(it) { it.style.drop_shadow.enabled } else { false }
+            [
+                go("Create Live Blend", .ApplyLiveBlend, "", !has_two),
+                go("Radial Repeat (Mandala)", .ApplyRadialRepeat, "", !has_sel),
+                go("Grid Repeat", .ApplyGridRepeat, "", !has_sel),
+                go("Apply Envelope Warp", .ApplyEnvelopeWarp, "", !has_sel),
+                line(),
+                go(if glow_on { "Disable Outer Glow" } else { "Enable Outer Glow" }, .SetOuterGlowEnabled { enabled: !glow_on }, "", !has_sel),
+                go(if shadow_on { "Disable Drop Shadow" } else { "Enable Drop Shadow" }, .SetDropShadowEnabled { enabled: !shadow_on }, "", !has_sel),
+                line(),
+                go("Add Artboard", .RunCmd { id: "artboard.add", params: "{}" }),
+                go("Duplicate Artboard", .RunCmd { id: "artboard.duplicate", params: "{}" }),
+            ]
+        }
         // View
         _ => [
             go("Zoom In", .ZoomIn, "⌘+"),

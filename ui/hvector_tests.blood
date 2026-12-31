@@ -145,3 +145,260 @@ test "unsaved changes guard protects dirty work before loading a demo" {
     assert !m.dirty
     assert m.session.doc.items.len() > 1
 }
+
+test "desktop menus: Object insert, Effect glow/shadow toggle, and View toggles" {
+    let h = open_harness("empty", false)
+    assert !h.model.dark
+
+    // Object menu -> Insert Rectangle (item_0)
+    assert h.click("root_stack/shell/header/menus/menu_Object")
+    let _ = h.settle(30)
+    assert h.model.menu == .Some(2)
+    assert h.click("root_stack/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
+    assert h.model.menu == .None
+    assert h.model.session.doc.items.len() == 1
+    assert h.model.session.selected.len() == 1
+
+    // Effect menu -> Enable Outer Glow (item_5), then Disable Outer Glow (item_5)
+    assert !h.model.session.doc.items[0].style.outer_glow.enabled
+    assert h.click("root_stack/shell/header/menus/menu_Effect")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_5/hit")
+    let _ = h.settle(30)
+    assert h.model.session.doc.items[0].style.outer_glow.enabled
+
+    assert h.click("root_stack/shell/header/menus/menu_Effect")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_5/hit")
+    let _ = h.settle(30)
+    assert !h.model.session.doc.items[0].style.outer_glow.enabled
+
+    // Effect menu -> Enable Drop Shadow (item_6), then Disable Drop Shadow (item_6)
+    assert !h.model.session.doc.items[0].style.drop_shadow.enabled
+    assert h.click("root_stack/shell/header/menus/menu_Effect")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_6/hit")
+    let _ = h.settle(30)
+    assert h.model.session.doc.items[0].style.drop_shadow.enabled
+
+    assert h.click("root_stack/shell/header/menus/menu_Effect")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_6/hit")
+    let _ = h.settle(30)
+    assert !h.model.session.doc.items[0].style.drop_shadow.enabled
+
+    // View menu -> Toggle Grid (item_4) and Dark Appearance (item_9)
+    let was_grid = h.model.session.show_grid
+    assert h.click("root_stack/shell/header/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_4/hit")
+    let _ = h.settle(30)
+    assert h.model.session.show_grid == !was_grid
+
+    assert h.click("root_stack/shell/header/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_9/hit")
+    let _ = h.settle(30)
+    assert h.model.dark
+}
+
+test "Color tab switches Fill/Stroke target, updates colors, applies gradients, and clears fill" {
+    let h = open_harness("color", false)
+    assert h.model.top_tab == 2
+    assert !h.model.editing_stroke_color
+
+    // Switch target to Stroke
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/color_body/col_target/tgt_stroke")
+    h.redraw()
+    assert h.model.editing_stroke_color
+
+    // Apply stroke color via ColorAreaChanged
+    let teal = to_picker_color(vec_doc.Color.rgb(20, 184, 166))
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut h.model, .ColorAreaChanged { color: teal }, mut cmds)
+    assert h.model.active_stroke == vec_doc.Color.rgb(20, 184, 166)
+
+    // Switch back to Fill and apply Linear Gradient
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/color_body/col_target/tgt_fill")
+    h.redraw()
+    assert !h.model.editing_stroke_color
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/color_body/grad_hdr/g_lin/action")
+    h.redraw()
+    assert h.model.dirty
+
+    // Clear Fill button sets fill to None
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/color_body/c_hex_row/c_none/action")
+    h.redraw()
+    if h.model.selected_item() is .Some(it) {
+        assert it.style.fill.preview_color().is_none()
+    } else {
+        assert false
+    }
+}
+
+test "FX tab toggles Outer Glow, Drop Shadow, Radial Repeat, Grid Repeat, and Envelope Warp" {
+    let m = scene("empty", false)
+    m.home = "/Users/you"
+    m.browse_dir = "/Users/you/Documents"
+    m.win_h = 1180.0
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 1180.0, false)
+    h.redraw()
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut h.model, .InsertShape { kind: "star" }, mut cmds)
+    h.redraw()
+
+    // Switch to FX tab (index 1)
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_tabs/items/#1")
+    h.redraw()
+    assert h.model.top_tab == 1
+
+    // Toggle Outer Glow and Drop Shadow on and off via switches
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_glow/glow_hdr/sw_glow")
+    h.redraw()
+    assert h.model.session.doc.items[0].style.outer_glow.enabled
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_glow/glow_hdr/sw_glow")
+    h.redraw()
+    assert !h.model.session.doc.items[0].style.outer_glow.enabled
+
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_shadow/sh_hdr/sw_shadow")
+    h.redraw()
+    assert h.model.session.doc.items[0].style.drop_shadow.enabled
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_shadow/sh_hdr/sw_shadow")
+    h.redraw()
+    assert !h.model.session.doc.items[0].style.drop_shadow.enabled
+
+    // Select 3x3 Grid dims and apply Grid Repeat
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_repeat/grid_dim_row/gd_3x3")
+    h.redraw()
+    assert h.model.grid_rows == 3 && h.model.grid_cols == 3
+    let before_grid = h.model.session.doc.items.len()
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_repeat/rep_btns/btn_rep_grid/action")
+    h.redraw()
+    assert h.model.session.doc.items.len() > before_grid
+
+    // Radial Repeat
+    let before_rad = h.model.session.doc.items.len()
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_repeat/rep_btns/btn_rep_rad/action")
+    h.redraw()
+    assert h.model.session.doc.items.len() > before_rad
+
+    // Envelope Warp preset Flag + Apply
+    update_model(mut h.model, .SetWarpStyle { style: "flag" }, mut cmds)
+    assert h.model.warp_style == "flag"
+    update_model(mut h.model, .ApplyEnvelopeWarp, mut cmds)
+    assert h.model.dirty
+}
+
+test "file browser supports Places, breadcrumbs, parent dir, search filtering, and list selection" {
+    let h = open_harness("open_modal", false)
+    assert h.model.modal == .OpenFile
+    assert h.model.browse_dir == "/Users/you/Documents"
+
+    // Filter file list with search query
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut h.model, .SetFileQuery { query: "mandala" }, mut cmds)
+    assert h.model.file_query == "mandala"
+
+    // Clicking a folder entry navigates into it and queues ListDir
+    update_model(mut h.model, .FileListEvent { event: .Pick(0) }, mut cmds)
+    assert h.model.browse_dir == "/Users/you/Documents/Brand Assets"
+    assert h.model.file_query == ""
+    assert h.model.pending_io is .Some(.ListDir { .. })
+
+    // Up one folder returns to Documents
+    assert h.click("root_stack/open_modal/place/panel/browser/folder/where/dir_up/action")
+    h.redraw()
+    assert h.model.browse_dir == "/Users/you/Documents"
+
+    // Clicking Home in Places switches browse_dir to /Users/you
+    assert h.click("root_stack/open_modal/place/panel/browser/places/place_Home/go/hit")
+    h.redraw()
+    assert h.model.browse_dir == "/Users/you"
+
+    // Picking a file once populates file_path_input; picking it again queues Open and closes modal
+    update_model(mut h.model, .FileListEvent { event: .Pick(2) }, mut cmds)
+    assert h.model.file_path_input == "/Users/you/Documents/neon_drive.bvec"
+    assert h.model.modal == .OpenFile
+    update_model(mut h.model, .FileListEvent { event: .Pick(2) }, mut cmds)
+    assert h.model.modal == .None
+    assert h.model.pending_io is .Some(.Open { .. })
+}
+
+test "Save As format switching, Export scale/transparency, Boards resize, and History dock work" {
+    let h = open_harness("canvas", false)
+
+    // Save As modal format toggles rewrite extension (opened via File -> Save As...)
+    assert h.click("root_stack/shell/header/menus/menu_File")
+    let _ = h.settle(30)
+    assert h.click("root_stack/menu_open/place/panel/items/item_4/hit")
+    let _ = h.settle(30)
+    assert h.model.modal == .SaveFile
+    assert h.click("root_stack/save_modal/place/panel/fmt_row/sfmt_BVECZ")
+    h.redraw()
+    assert h.model.save_format == .Bvecz
+    assert h.model.file_path_input.ends_with(".bvecz")
+    assert h.click("root_stack/save_modal/place/panel/actions/save_btn/action")
+    let _ = h.settle(30)
+    assert h.model.pending_io is .Some(.Save { format: .Bvecz, .. })
+
+    // Export modal scale 3x + Transparent BG toggle (opened via header Export button)
+    assert h.click("root_stack/shell/header/btn_export/action")
+    let _ = h.settle(30)
+    assert h.click("root_stack/export_modal/place/panel/scale_row/sc_3x")
+    h.redraw()
+    assert std.f64.abs(h.model.export_scale - 3.0) < 0.01
+    assert h.click("root_stack/export_modal/place/panel/scale_row/exp_bg")
+    h.redraw()
+    assert h.model.export_transparent
+    assert h.click("root_stack/export_modal/place/panel/actions/cancel/action")
+    let _ = h.settle(30)
+    assert h.model.modal == .None
+
+    // Boards tab: add, resize to 1080x1080, delete back to 1
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_tabs/items/#3")
+    h.redraw()
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/boards_body/ab_hdr/ab_add/action")
+    h.redraw()
+    assert h.model.session.doc.artboards.len() == 2
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/boards_body/ab_presets/absz_1080×1080/action")
+    h.redraw()
+    assert std.f64.abs(h.model.session.doc.primary_artboard().width - 1080.0) < 0.5
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/boards_body/ab_hdr/ab_del/action")
+    h.redraw()
+    assert h.model.session.doc.artboards.len() == 1
+
+    // Bottom dock: switch to History tab and verify undo entries are visible
+    assert h.click("root_stack/shell/workspace/inspector_dock/bottom_dock/bot_tabs/items/#1")
+    h.redraw()
+    assert h.model.bottom_tab == 1
+    assert h.model.session.history.past.len() >= 1
+}
+
+test "keyboard shortcuts switch tools, swap fill/stroke, and open Command Palette" {
+    let h = open_harness("empty", false)
+    assert h.model.session.active_tool == .Select
+
+    // Single-key tool shortcuts via declare_keys
+    let p_ch: u8 = 'p'
+    h.key(.Char { ch: p_ch.to_u32() })
+    h.redraw()
+    assert h.model.session.active_tool == .Pen
+
+    let r_ch: u8 = 'r'
+    h.key(.Char { ch: r_ch.to_u32() })
+    h.redraw()
+    assert h.model.session.active_tool == .Rect
+
+    let x_ch: u8 = 'x'
+    let before_fill = h.model.active_fill
+    h.key(.Char { ch: x_ch.to_u32() })
+    h.redraw()
+    assert h.model.active_stroke == before_fill
+
+    // Cmd+K opens Command Palette
+    let k_ch: u8 = 'k'
+    h.input(.Key { key: .Char { ch: k_ch.to_u32() }, mods: ui.Mods { cmd: true } })
+    let _ = h.settle(30)
+    assert h.model.palette.overlay.open
+}

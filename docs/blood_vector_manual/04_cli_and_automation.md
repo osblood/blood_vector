@@ -1,12 +1,12 @@
 # CLI and Automation
 
-`hvector` provides a complete headless command-line interface designed for CI pipelines, asset generation, format conversion, and AI agent workflows.
+`hvector` provides a complete headless command-line interface designed for CI pipelines, asset generation, format conversion, and AI agent workflows—linking zero UI or GPU libraries.
 
 ## Subcommand Reference
 
 | Subcommand | Syntax | Purpose |
 |---|---|---|
-| `new` | `hvector new OUT [--preset empty\|poster\|shapes] [--width W] [--height H] [--title T]` | Create a new `.bvec`, `.bvecz`, `.svg`, `.pdf`, or raster file |
+| `new` | `hvector new OUT [--preset empty\|poster\|shapes\|neon\|mandala\|ribbons] [--width W] [--height H] [--title T]` | Create a new `.bvec`, `.bvecz`, `.svg`, `.pdf`, or raster file |
 | `info` | `hvector info FILE [--json]` | Print artboard dimensions, layer list, and item counts |
 | `render` | `hvector render IN OUT [--width W] [--height H] [--scale S] [--quality Q] [--bg #hex\|transparent]` | Rasterize a vector file to `.png`, `.jpg`, `.bmp`, or `.qoi` |
 | `convert` | `hvector convert IN OUT [--width W] [--height H] [--scale S]` | Convert between `.bvec`, `.bvecz`, `.svg`, `.pdf`, and raster formats |
@@ -21,15 +21,18 @@ All commands accept a JSON parameter object (default `{}`) and return `CommandRe
 | Category | Command IDs |
 |---|---|
 | Document | `doc.new`, `doc.demo_poster`, `doc.demo_shapes`, `doc.info`, `doc.set_title`, `doc.resize_artboard` |
-| Draw | `draw.rect`, `draw.ellipse`, `draw.polygon`, `draw.star`, `draw.line`, `draw.path`, `draw.text` |
+| Artboards | `artboard.add`, `artboard.duplicate`, `artboard.delete` |
+| Draw | `draw.rect`, `draw.ellipse`, `draw.polygon`, `draw.star`, `draw.line`, `draw.path`, `draw.text`, `draw.dimension` |
+| Text & Dimensions | `text.update`, `dimension.update` |
 | Selection | `select.item`, `select.all`, `select.none` |
 | Edit & History | `edit.undo`, `edit.redo`, `edit.delete`, `edit.duplicate` |
-| Transform | `transform.translate`, `transform.scale`, `transform.rotate` |
-| Style | `style.set_fill`, `style.set_stroke`, `style.set_opacity` |
-| Arrange | `arrange.bring_front`, `arrange.send_back`, `arrange.align` |
-| Pathfinder | `path.union`, `path.subtract`, `path.intersect`, `path.exclude`, `path.offset` |
+| Transform | `transform.translate`, `transform.scale`, `transform.rotate`, `transform.flip_h`, `transform.flip_v` |
+| Style | `style.set_fill`, `style.set_gradient`, `style.set_stroke`, `style.set_stroke_style`, `style.set_blend`, `style.set_opacity` |
+| Effects & Generators | `effect.outer_glow`, `effect.drop_shadow`, `effect.warp`, `object.blend`, `object.repeat_radial`, `object.repeat_grid` |
+| Arrange & Grouping | `arrange.bring_front`, `arrange.send_back`, `arrange.align`, `arrange.distribute_h`, `object.group`, `object.ungroup`, `object.make_clip_mask`, `object.release_clip_mask` |
+| Pathfinder & Paths | `path.union`, `path.subtract`, `path.intersect`, `path.exclude`, `path.offset`, `path.convert_to_path`, `path.outline_stroke`, `path.reverse` |
 | Layers | `layer.add`, `layer.toggle_visible`, `layer.toggle_locked` |
-| View | `view.zoom_in`, `view.zoom_out`, `view.zoom_reset`, `view.toggle_grid` |
+| View | `view.zoom_in`, `view.zoom_out`, `view.zoom_reset`, `view.toggle_grid`, `view.toggle_snap`, `view.toggle_smart_guides` |
 
 ## Atomic Batch Automation
 
