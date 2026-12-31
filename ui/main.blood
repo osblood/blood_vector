@@ -63,6 +63,22 @@ priv fn read_dir_entries(dir: str) -> (Vec<DirItem>, str) needs { std.sys.Fs } {
     (move folders, "")
 }
 
+priv fn theme_pref_file() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+    "$root/studio_theme.txt"
+}
+
+priv fn load_dark_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(raw) = (try std.sys.Fs.read(theme_pref_file())).ok() else { return false }
+    let .Some(text) = (try std.text.from_utf8(raw)).ok() else { return false }
+    std.text.ascii_lower_str(text.trim()) == "dark"
+}
+
+priv fn save_dark_pref(path: str, dark: bool) needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(if dark { "dark\n" } else { "light\n" })
+    let _ = (try std.sys.Fs.write_atomic(path, bytes.view_of())).ok()
+}
+
 priv fn recent_file() -> str needs { std.sys.Env } {
     let root = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
     "$root/hvector_ui_recent.txt"
@@ -335,7 +351,9 @@ pub fn main() -> u8 {
         } else {
             vec_doc.Document.demo_neon_drive()
         }
-        let s = Model.new(initial_doc, true)
+        let theme_at = theme_pref_file()
+        let start_dark = load_dark_pref()
+        let s = Model.new(initial_doc, start_dark)
         s.home = std.sys.Env.var("HOME") ?? ""
         if !s.home.is_empty() { s.browse_dir = s.home.clone() }
         s.recent_files = read_recent()
@@ -347,7 +365,7 @@ pub fn main() -> u8 {
             "Blood Vector",
             1280.0,
             820.0,
-            ui.tokens.Theme.Dark,
+            if start_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light },
             watch,
             mut s,
             { s, mut v => ui.App.draw(s, mut v) },
@@ -376,6 +394,7 @@ pub fn main() -> u8 {
                 }
                 if s.dark != last_dark {
                     last_dark = s.dark
+                    save_dark_pref(theme_at, s.dark)
                     wish.theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
                 }
                 if s.dirty_canvas {
