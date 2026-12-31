@@ -1,0 +1,332 @@
+/// Anti-aliased CPU scanline rasterizer (4x vertical subpixel AA) with gradients, blend modes, and image export.
+namespace vec_render
+
+/// RGBA8 pixel buffer (4 bytes per pixel, top-left origin, row-major).
+pub struct Canvas {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+pub fn Canvas.new(width: u64, height: u64, bg: vec_doc.Color = vec_doc.Color.transparent()) -> Canvas {
+    let count = width * height * 4
+    let pixels = Vec.filled<u8>(count, 0u8)
+    let c = Canvas { width, height, pixels }
+    c.clear(bg)
+    c
+}
+
+pub fn Canvas.clear(mut c: Canvas, bg: vec_doc.Color) {
+    let n = c.width * c.height
+    for i in 0..n {
+        let o = i * 4
+        c.pixels[o] = bg.r
+        c.pixels[o + 1] = bg.g
+        c.pixels[o + 2] = bg.b
+        c.pixels[o + 3] = bg.a
+    }
+}
+
+pub fn Canvas.get_pixel(c: Canvas, x: u64, y: u64) -> vec_doc.Color {
+    if x >= c.width || y >= c.height { return vec_doc.Color.transparent() }
+    let o = (y * c.width + x) * 4
+    vec_doc.Color.rgba(c.pixels[o], c.pixels[o + 1], c.pixels[o + 2], c.pixels[o + 3])
+}
+
+priv fn blend_channel(mode: vec_doc.BlendMode, s: f64, d: f64) -> f64 {
+    match mode {
+        .Normal => s
+        .Multiply => s * d
+        .Screen => 1.0 - (1.0 - s) * (1.0 - d)
+        .Overlay => if d < 0.5 { 2.0 * s * d } else { 1.0 - 2.0 * (1.0 - s) * (1.0 - d) }
+        .Darken => std.f64.min(s, d)
+        .Lighten => std.f64.max(s, d)
+    }
+}
+
+priv fn composite_pixel(mut c: Canvas, x: u64, y: u64, src: vec_doc.Color, coverage: f64, mode: vec_doc.BlendMode) {
+    let sa = (src.a.to_f64() / 255.0) * coverage
+    if sa <= 1.0e-5 { return }
+    let o = (y * c.width + x) * 4
+    let da = c.pixels[o + 3].to_f64() / 255.0
+    if sa >= 0.9999 && mode == .Normal {
+        c.pixels[o] = src.r
+        c.pixels[o + 1] = src.g
+        c.pixels[o + 2] = src.b
+        c.pixels[o + 3] = 255
+        return
+    }
+    let sr = src.r.to_f64() / 255.0
+    let sg = src.g.to_f64() / 255.0
+    let sb = src.b.to_f64() / 255.0
+    let dr = c.pixels[o].to_f64() / 255.0
+    let dg = c.pixels[o + 1].to_f64() / 255.0
+    let db = c.pixels[o + 2].to_f64() / 255.0
+    let br = if da > 1.0e-4 { blend_channel(mode, sr, dr) } else { sr }
+    let bg = if da > 1.0e-4 { blend_channel(mode, sg, dg) } else { sg }
+    let bb = if da > 1.0e-4 { blend_channel(mode, sb, db) } else { sb }
+    let out_a = sa + da * (1.0 - sa)
+    if out_a <= 1.0e-5 { return }
+    let inv = 1.0 / out_a
+    let or = ((1.0 - da) * sa * sr + da * sa * br + (1.0 - sa) * da * dr) * inv
+    let og = ((1.0 - da) * sa * sg + da * sa * bg + (1.0 - sa) * da * dg) * inv
+    let ob = ((1.0 - da) * sa * sb + da * sa * bb + (1.0 - sa) * da * db) * inv
+    c.pixels[o] = (std.f64.clamp(or, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    c.pixels[o + 1] = (std.f64.clamp(og, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    c.pixels[o + 2] = (std.f64.clamp(ob, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    c.pixels[o + 3] = (std.f64.clamp(out_a, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+}
+
+/// Evaluate a paint at document-space point `doc_pt` given the item's document-space bounding box.
+priv fn eval_paint(paint: vec_doc.Paint, doc_pt: vec_geom.Pt, bbox: vec_geom.Rect) -> vec_doc.Color {
+    match paint {
+        .None => vec_doc.Color.transparent()
+        .Solid { color } => color
+        .Linear { grad } => {
+            let (x1, y1, x2, y2) = if grad.user_space {
+                (grad.x1, grad.y1, grad.x2, grad.y2)
+            } else {
+                let w = std.f64.max(bbox.width(), 1.0e-6)
+                let h = std.f64.max(bbox.height(), 1.0e-6)
+                (bbox.min_x + grad.x1 * w, bbox.min_y + grad.y1 * h, bbox.min_x + grad.x2 * w, bbox.min_y + grad.y2 * h)
+            }
+            let dx = x2 - x1
+            let dy = y2 - y1
+            let len_sq = dx * dx + dy * dy
+            let t = if len_sq < 1.0e-9 { 0.0 } else { ((doc_pt.x - x1) * dx + (doc_pt.y - y1) * dy) / len_sq }
+            vec_doc.sample_stops(grad.stops.view_of(), t)
+        }
+        .Radial { grad } => {
+            let (cx, cy, r) = if grad.user_space {
+                (grad.cx, grad.cy, std.f64.max(grad.r, 1.0e-6))
+            } else {
+                let w = std.f64.max(bbox.width(), 1.0e-6)
+                let h = std.f64.max(bbox.height(), 1.0e-6)
+                (bbox.min_x + grad.cx * w, bbox.min_y + grad.cy * h, std.f64.max(grad.r * std.f64.max(w, h), 1.0e-6))
+            }
+            let dist = std.f64.hypot(doc_pt.x - cx, doc_pt.y - cy)
+            vec_doc.sample_stops(grad.stops.view_of(), dist / r)
+        }
+    }
+}
+
+@derive(Copy)
+priv struct ScanEdge {
+    y_min: f64
+    y_max: f64
+    x_at_ymin: f64
+    inv_slope: f64
+    dir: i32
+}
+
+priv fn collect_edges(polys: [vec_geom.Polyline]) -> Vec<ScanEdge> {
+    let edges: Vec<ScanEdge> = []
+    for poly in polys {
+        let n = poly.pts.len()
+        if n < 2 { continue }
+        let edge_count = if poly.closed { n } else { n - 1 }
+        for i in 0..edge_count {
+            let a = poly.pts[i]
+            let b = poly.pts[(i + 1) % n]
+            let dy = b.y - a.y
+            if std.f64.abs(dy) < 1.0e-9 { continue }
+            if a.y < b.y {
+                edges.push(ScanEdge { y_min: a.y, y_max: b.y, x_at_ymin: a.x, inv_slope: (b.x - a.x) / dy, dir: 1 })
+            } else {
+                edges.push(ScanEdge { y_min: b.y, y_max: a.y, x_at_ymin: b.x, inv_slope: (a.x - b.x) / (-dy), dir: -1 })
+            }
+        }
+    }
+    edges
+}
+
+priv fn sort_crossings(mut xs: Vec<(f64, i32)>) {
+    let n = xs.len()
+    for i in 1..n {
+        let key = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1].0 > key.0 {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = key
+    }
+}
+
+/// Rasterize closed screen-space polylines into `canvas` with 4x vertical subpixel anti-aliasing.
+priv fn rasterize_polylines(
+    mut canvas: Canvas,
+    screen_polys: [vec_geom.Polyline],
+    paint: vec_doc.Paint,
+    rule: vec_doc.FillRule,
+    opacity: f64,
+    mode: vec_doc.BlendMode,
+    bbox_doc: vec_geom.Rect,
+    ab_x: f64,
+    ab_y: f64,
+    inv_scale_x: f64,
+    inv_scale_y: f64,
+    antialias: bool,
+) {
+    if paint is .None || opacity <= 1.0e-5 { return }
+    let edges = collect_edges(screen_polys)
+    if edges.is_empty() { return }
+    let min_y_f = 1.0e30
+    let max_y_f = -1.0e30
+    let min_x_f = 1.0e30
+    let max_x_f = -1.0e30
+    for e in edges {
+        min_y_f = std.f64.min(min_y_f, e.y_min)
+        max_y_f = std.f64.max(max_y_f, e.y_max)
+        let x2 = e.x_at_ymin + e.inv_slope * (e.y_max - e.y_min)
+        min_x_f = std.f64.min(min_x_f, std.f64.min(e.x_at_ymin, x2))
+        max_x_f = std.f64.max(max_x_f, std.f64.max(e.x_at_ymin, x2))
+    }
+    let y0 = std.f64.max(0.0, std.f64.floor(min_y_f)).to_u64()
+    let y1 = std.num.min(canvas.height, std.f64.max(0.0, std.f64.ceil(max_y_f)).to_u64())
+    let x0 = std.f64.max(0.0, std.f64.floor(min_x_f)).to_u64()
+    let x1 = std.num.min(canvas.width, std.f64.max(0.0, std.f64.ceil(max_x_f)).to_u64())
+    if y0 >= y1 || x0 >= x1 { return }
+    let span_w = x1 - x0
+    let cov = Vec.filled<f64>(span_w, 0.0)
+    let subs: u64 = if antialias { 4 } else { 1 }
+    let sub_w = 1.0 / subs.to_f64()
+    let crossings: Vec<(f64, i32)> = []
+    for py in y0..y1 {
+        for k in 0..span_w { cov[k] = 0.0 }
+        for s in 0..subs {
+            let sy = py.to_f64() + (s.to_f64() + 0.5) * sub_w
+            crossings.clear()
+            for e in edges {
+                if sy >= e.y_min && sy < e.y_max {
+                    let cx = e.x_at_ymin + (sy - e.y_min) * e.inv_slope
+                    crossings.push((cx, e.dir))
+                }
+            }
+            if crossings.len() < 2 { continue }
+            sort_crossings(mut crossings)
+            let wn: i32 = 0
+            for ci in 0..(crossings.len() - 1) {
+                wn += crossings[ci].1
+                let inside = match rule { .NonZero => wn != 0, .EvenOdd => (wn & 1) != 0 }
+                if !inside { continue }
+                let xa = crossings[ci].0
+                let xb = crossings[ci + 1].0
+                if xb <= xa { continue }
+                let ix0 = std.num.max(x0, std.f64.max(0.0, std.f64.floor(xa)).to_u64())
+                let ix1 = std.num.min(x1, std.f64.max(0.0, std.f64.ceil(xb)).to_u64())
+                for px in ix0..ix1 {
+                    let pl = px.to_f64()
+                    let pr = pl + 1.0
+                    let cover = std.f64.clamp(std.f64.min(xb, pr) - std.f64.max(xa, pl), 0.0, 1.0)
+                    cov[px - x0] += cover * sub_w
+                }
+            }
+        }
+        let doc_y = ab_y + (py.to_f64() + 0.5) * inv_scale_y
+        for k in 0..span_w {
+            let cval = cov[k]
+            if cval <= 1.0e-5 { continue }
+            let px = x0 + k
+            let doc_x = ab_x + (px.to_f64() + 0.5) * inv_scale_x
+            let col = eval_paint(paint, vec_geom.Pt.new(doc_x, doc_y), bbox_doc)
+            composite_pixel(mut canvas, px, py, col, std.f64.min(1.0, cval) * opacity, mode)
+        }
+    }
+}
+
+@derive(Copy)
+pub struct RenderOptions {
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub scale: f64 = 1.0
+    pub artboard_index: u64 = 0
+    pub background: Option<vec_doc.Color> = .None
+    pub antialias: bool = true
+}
+
+/// Render a document artboard into an anti-aliased RGBA8 Canvas.
+pub fn render_document(doc: vec_doc.Document, opts: RenderOptions = RenderOptions {}) -> Canvas {
+    let ab = if doc.artboards.is_empty() {
+        vec_doc.Artboard { id: 1, name: "Artboard 1" }
+    } else {
+        doc.artboards[std.num.min(opts.artboard_index, doc.artboards.len() - 1)].clone()
+    }
+    let scale = std.f64.max(opts.scale, 0.05)
+    let w = if opts.width > 0 { opts.width } else { std.f64.max(1.0, std.f64.round(ab.width * scale)).to_u64() }
+    let h = if opts.height > 0 { opts.height } else { std.f64.max(1.0, std.f64.round(ab.height * scale)).to_u64() }
+    let bg = opts.background ?? ab.background
+    let canvas = Canvas.new(w, h, bg)
+    let sx = w.to_f64() / std.f64.max(ab.width, 1.0)
+    let sy = h.to_f64() / std.f64.max(ab.height, 1.0)
+    let inv_sx = 1.0 / sx
+    let inv_sy = 1.0 / sy
+    let doc_to_px = vec_geom.Affine.scale(sx, sy).mul(vec_geom.Affine.translate(-ab.x, -ab.y))
+    let avg_scale = (sx + sy) * 0.5
+
+    for item in doc.items {
+        if !item.visible || !doc.layer_visible(item.layer_id) { continue }
+        let layer_op = doc.layer_opacity(item.layer_id)
+        let eff_op = std.f64.clamp(item.style.opacity * layer_op, 0.0, 1.0)
+        if eff_op <= 1.0e-5 { continue }
+        if item.kind is .Text { x, y, content, font_size, bold, align, .. } {
+            let text_path = text_to_path(x, y, content, font_size, align).transform(item.transform)
+            let screen_text = text_path.transform(doc_to_px)
+            let sw = std.f64.max(1.2, font_size * (if bold { 0.11 } else { 0.075 }) * avg_scale)
+            let st = vec_doc.Stroke { paint: item.style.fill.clone(), width: sw, cap: .Round, join: .Round }
+            let polys = stroke_to_polylines(screen_text, st, 0.35)
+            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, .NonZero, eff_op, item.style.blend, text_path.bounds(), ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+            continue
+        }
+        let world_path = item.world_path()
+        if world_path.is_empty() { continue }
+        let bbox_doc = world_path.bounds()
+        let screen_path = world_path.transform(doc_to_px)
+
+        // Fill
+        if !(item.style.fill is .None) {
+            let polys = screen_path.flatten(0.35)
+            rasterize_polylines(mut canvas, polys.view_of(), item.style.fill, item.style.fill_rule, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+        }
+        // Stroke
+        if item.style.stroke is .Some(st) {
+            if !(st.paint is .None) && st.width > 0.0 {
+                let scaled_st = st.clone()
+                scaled_st.width = st.width * avg_scale
+                let scaled_dash: Vec<f64> = []
+                for dv in st.dash { scaled_dash.push(dv * avg_scale) }
+                scaled_st.dash = scaled_dash
+                scaled_st.dash_offset = st.dash_offset * avg_scale
+                let stroke_polys = stroke_to_polylines(screen_path, scaled_st, 0.35)
+                rasterize_polylines(mut canvas, stroke_polys.view_of(), st.paint, .NonZero, eff_op, item.style.blend, bbox_doc, ab.x, ab.y, inv_sx, inv_sy, opts.antialias)
+            }
+        }
+    }
+    canvas
+}
+
+priv fn to_blood_image(c: Canvas) -> image.Image {
+    image.Image { w: c.width.to_u32(), h: c.height.to_u32(), pixels: c.pixels.clone() }
+}
+
+/// Encode Canvas to PNG bytes via Blood's `image` package.
+pub fn encode_png(c: Canvas) -> Vec<u8> fails { image.Error } {
+    image.png_encode(to_blood_image(c))?
+}
+
+/// Encode Canvas to JPEG bytes with quality 1..100.
+pub fn encode_jpeg(c: Canvas, quality: u32 = 90) -> Vec<u8> fails { image.Error } {
+    image.jpeg_encode(to_blood_image(c), std.num.clamp(quality, 1u32, 100u32))?
+}
+
+/// Encode Canvas to BMP bytes.
+pub fn encode_bmp(c: Canvas) -> Vec<u8> fails { image.Error } {
+    let img = to_blood_image(c)
+    image.bmp_encode(img)?
+}
+
+/// Encode Canvas to QOI bytes.
+pub fn encode_qoi(c: Canvas) -> Vec<u8> fails { image.Error } {
+    let img = to_blood_image(c)
+    image.qoi_encode(img)?
+}

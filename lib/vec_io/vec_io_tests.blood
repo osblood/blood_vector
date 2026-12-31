@@ -1,0 +1,55 @@
+/// Unit tests for SVG, .bvec JSON, .bvecz ZIP, and PDF vector I/O round-trips.
+namespace vec_io
+
+test "bvec json round-trip preserves artboards, layers, items, and gradients" {
+    let doc = vec_doc.Document.demo_poster()
+    let json = export_bvec_json(doc)
+    assert json.contains("\"blood_vector\"")
+    let back = import_bvec_json(json)?
+    assert back.title == doc.title
+    assert back.artboards.len() == doc.artboards.len()
+    assert back.layers.len() == doc.layers.len()
+    assert back.items.len() == doc.items.len()
+}
+
+test "bvecz zip round-trip preserves full document" {
+    let doc = vec_doc.Document.demo_shapes()
+    let zip_bytes = export_bvecz(doc)?
+    assert zip_bytes.len() > 100 && zip_bytes[0] == 'P' && zip_bytes[1] == 'K'
+    let back = import_bvecz(zip_bytes.view_of())?
+    assert back.title == doc.title
+    assert back.items.len() == doc.items.len()
+}
+
+test "svg export and import round-trip keeps geometry and gradients" {
+    let doc = vec_doc.Document.demo_poster()
+    let svg = export_svg(doc)
+    assert svg.contains("<svg ") && svg.contains("<linearGradient") && svg.contains("<radialGradient")
+    let imported = import_svg(svg)?
+    assert imported.title == "Dusk Poster"
+    assert imported.artboards[0].width == 600.0 && imported.artboards[0].height == 480.0
+    // Should import background rect + all visible items
+    assert imported.items.len() >= doc.items.len()
+}
+
+priv fn bytes_contain(hay: [u8], needle: str) -> bool {
+    let nb = std.bytes.of_str(needle)
+    if nb.is_empty() || nb.len() > hay.len { return false }
+    for i in 0..=(hay.len - nb.len()) {
+        let ok = true
+        for j in 0..nb.len() {
+            if hay[i + j] != nb[j] { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+test "pdf export produces valid PDF 1.4 vector header, bezier paths, and EOF" {
+    let doc = vec_doc.Document.demo_shapes()
+    let pdf = export_pdf(doc)
+    assert bytes_contain(pdf.view_of(), "%PDF-1.4")
+    assert bytes_contain(pdf.view_of(), "%%EOF")
+    assert bytes_contain(pdf.view_of(), "xref")
+    assert bytes_contain(pdf.view_of(), " c\n")
+}

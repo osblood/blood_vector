@@ -1,0 +1,291 @@
+/// Headless CLI for `hvector`: info, new, render, convert, run, batch, commands.
+namespace hvector
+
+pub const VERSION: str = "0.1.0"
+
+priv fn out_line(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("stdout write failed") }
+}
+
+priv fn flag_after(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn has_flag(args: Vec<str>, name: str) -> bool {
+    for a in args { if a == name { return true } }
+    false
+}
+
+priv fn lower_ext(path: str) -> str {
+    let lower = std.text.ascii_lower_str(path)
+    let dot: Option<u64> = .None
+    let bs = std.bytes.of_str(lower)
+    for i in 0..bs.len() { if bs[i] == '.' { dot = .Some(i) } }
+    if dot is .Some(k) { lower[k..lower.len()].clone() } else { "" }
+}
+
+/// Load a document from `.bvec`, `.bvecz`, or `.svg`.
+pub fn load_document(path: str) -> vec_doc.Document needs { std.sys.Fs } fails { vec_io.IoError } {
+    let ext = lower_ext(path)
+    let raw = std.sys.Fs.read(path) catch { _ => fail vec_io.IoError { why: "Cannot read file: $path" } }
+    if ext == ".bvecz" || ext == ".zip" {
+        return vec_io.import_bvecz(raw.view_of())?
+    }
+    let text = std.text.from_utf8(raw) catch { _ => fail vec_io.IoError { why: "File is not UTF-8 text: $path" } }
+    if ext == ".svg" {
+        return vec_io.import_svg(text)?
+    }
+    vec_io.import_bvec_json(text)?
+}
+
+/// Save a document to `.bvec`, `.bvecz`, `.svg`, `.pdf`, `.png`, `.jpg`/`.jpeg`, `.bmp`, or `.qoi`.
+pub fn save_document(doc: vec_doc.Document, path: str, width: u64 = 0, height: u64 = 0, scale: f64 = 1.0, quality: u32 = 90, bg: Option<vec_doc.Color> = .None) needs { std.sys.Fs } fails { vec_io.IoError } {
+    let ext = lower_ext(path)
+    let bytes: Vec<u8> = match ext {
+        ".svg" => std.bytes.of_str(vec_io.export_svg(doc))
+        ".bvec" | ".json" => std.bytes.of_str(vec_io.export_bvec_json(doc))
+        ".bvecz" | ".zip" => vec_io.export_bvecz(doc)?
+        ".pdf" => vec_io.export_pdf(doc)
+        ".png" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_png(canvas) catch { _ => fail vec_io.IoError { why: "PNG encoding failed" } }
+        }
+        ".jpg" | ".jpeg" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_jpeg(canvas, quality) catch { _ => fail vec_io.IoError { why: "JPEG encoding failed" } }
+        }
+        ".bmp" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_bmp(canvas) catch { _ => fail vec_io.IoError { why: "BMP encoding failed" } }
+        }
+        ".qoi" => {
+            let canvas = vec_render.render_document(doc, vec_render.RenderOptions { width, height, scale, background: bg })
+            vec_render.encode_qoi(canvas) catch { _ => fail vec_io.IoError { why: "QOI encoding failed" } }
+        }
+        _ => fail vec_io.IoError { why: "Unsupported output extension: $ext (supported: .bvec, .bvecz, .svg, .pdf, .png, .jpg, .bmp, .qoi)" }
+    }
+    std.sys.Fs.write(path, bytes) catch { _ => fail vec_io.IoError { why: "Cannot write output file: $path" } }
+}
+
+priv fn parse_bg(args: Vec<str>) -> Option<vec_doc.Color> {
+    if flag_after(args, "--bg") is .Some(v) { return vec_doc.Color.parse(v) }
+    if flag_after(args, "--background") is .Some(v) { return vec_doc.Color.parse(v) }
+    .None
+}
+
+priv fn parse_u64_flag(args: Vec<str>, name: str, fallback: u64) -> u64 {
+    if flag_after(args, name) is .Some(v) {
+        return (try std.text.parse_u64(v)).ok() ?? fallback
+    }
+    fallback
+}
+
+priv fn parse_f64_flag(args: Vec<str>, name: str, fallback: f64) -> f64 {
+    if flag_after(args, name) is .Some(v) {
+        return (try std.num.parse_f64(v)).ok() ?? fallback
+    }
+    fallback
+}
+
+pub fn print_cli_help() needs { std.sys.Stdio } {
+    out_line("hvector $VERSION — Blood Vector native graphics editor and headless CLI (port of VectorCraft)")
+    out_line("")
+    out_line("USAGE:")
+    out_line("  hvector [FILE]                         Launch desktop vector editor")
+    out_line("  hvector new OUT [--preset empty|poster|shapes] [--width W] [--height H] [--title T]")
+    out_line("  hvector info FILE [--json]             Inspect artboards, layers, and items")
+    out_line("  hvector render IN OUT [--width W] [--height H] [--scale S] [--quality Q] [--bg #hex|transparent]")
+    out_line("  hvector convert IN OUT [--width W] [--height H] [--scale S]")
+    out_line("  hvector run [--in FILE] [--cmd ID [--params JSON]]... [--out FILE] [--export FILE]")
+    out_line("  hvector batch SCRIPT.json [--in FILE] [--out FILE] [--export FILE]")
+    out_line("  hvector commands [--json]              List all engine commands")
+    out_line("  hvector --scene NAME --snap OUT.png    Headless UI capture (--list-scenes for all)")
+    out_line("  hvector --debug NAME                   Launch with live ui_debug inspection hook")
+    out_line("  hvector --help | --version")
+}
+
+/// Dispatch CLI subcommands. Returns `Some(exit_code)` when handled, or `None` to launch the desktop window.
+pub fn dispatch_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.is_empty() { return .None }
+    let sub = args[0].clone()
+    if sub == "--help" || sub == "-h" || sub == "help" {
+        print_cli_help()
+        return .Some(0)
+    }
+    if sub == "--version" || sub == "-V" {
+        out_line("hvector $VERSION")
+        return .Some(0)
+    }
+    if sub == "commands" {
+        let cmds = vec_engine.list_commands()
+        if has_flag(args, "--json") {
+            let raw = std.json.encode(cmds)
+            out_line(std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw })
+        } else {
+            for c in cmds {
+                let sc = if c.shortcut == "" { "" } else { " [${c.shortcut}]" }
+                out_line("${c.id}\t${c.category}\t${c.label}$sc\t${c.params_doc}")
+            }
+        }
+        return .Some(0)
+    }
+    if sub == "new" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: hvector new OUT [--preset empty|poster|shapes] [--width W] [--height H] [--title T]")
+            return .Some(2)
+        }
+        let out_path = args[1].clone()
+        let preset = flag_after(args, "--preset") ?? "empty"
+        let doc = match preset {
+            "poster" => vec_doc.Document.demo_poster()
+            "shapes" => vec_doc.Document.demo_shapes()
+            _ => {
+                let w = parse_f64_flag(args, "--width", 800.0)
+                let h = parse_f64_flag(args, "--height", 600.0)
+                let title = flag_after(args, "--title") ?? "Untitled"
+                vec_doc.Document.new(title, w, h)
+            }
+        }
+        if flag_after(args, "--title") is .Some(t) { doc.title = t }
+        try { save_document(doc, out_path)? } catch {
+            vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+        }
+        out_line("Created $out_path (${doc.items.len()} items)")
+        return .Some(0)
+    }
+    if sub == "info" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: hvector info FILE [--json]")
+            return .Some(2)
+        }
+        let doc = load_document(args[1].clone()) catch {
+            vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+        }
+        let session = vec_engine.Session.new(doc)
+        let sum = session.summary()
+        if has_flag(args, "--json") {
+            let raw = std.json.encode(sum)
+            out_line(std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw })
+        } else {
+            out_line("Title:     ${sum.title}")
+            out_line("Artboards: ${sum.artboards} (${vec_geom.fmt_num(sum.width, 1)} x ${vec_geom.fmt_num(sum.height, 1)})")
+            out_line("Layers:    ${sum.layers}")
+            out_line("Items:     ${sum.items}")
+            for layer in session.doc.layers {
+                out_line("  - Layer #${layer.id}: ${layer.name} (${if layer.visible { "visible" } else { "hidden" }})")
+            }
+        }
+        return .Some(0)
+    }
+    if sub == "render" || sub == "convert" {
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("usage: hvector $sub IN OUT [--width W] [--height H] [--scale S] [--quality Q] [--bg #hex|transparent]")
+            return .Some(2)
+        }
+        let in_path = args[1].clone()
+        let out_path = args[2].clone()
+        let doc = load_document(in_path) catch {
+            vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+        }
+        let w = parse_u64_flag(args, "--width", 0)
+        let h = parse_u64_flag(args, "--height", 0)
+        let scale = parse_f64_flag(args, "--scale", 1.0)
+        let quality = parse_u64_flag(args, "--quality", 90).to_u32()
+        let bg = parse_bg(args)
+        try { save_document(doc, out_path, w, h, scale, quality, bg)? } catch {
+            vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+        }
+        out_line("Wrote $out_path")
+        return .Some(0)
+    }
+    if sub == "run" {
+        let doc = if flag_after(args, "--in") is .Some(in_path) {
+            load_document(in_path) catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+        } else {
+            vec_doc.Document.new("Untitled", 800.0, 600.0)
+        }
+        let session = vec_engine.Session.new(doc)
+        let i: u64 = 1
+        while i < args.len() {
+            if args[i] == "--cmd" && i + 1 < args.len() {
+                let cmd_id = args[i + 1].clone()
+                i += 2
+                let params = "{}"
+                if i + 1 < args.len() && args[i] == "--params" {
+                    params = args[i + 1].clone()
+                    i += 2
+                }
+                let res = session.execute(cmd_id, params)
+                if !res.ok {
+                    std.sys.Stdio.eprintln("command $cmd_id failed: ${res.message}")
+                    return .Some(1)
+                }
+                out_line("ok: ${res.message}")
+                continue
+            }
+            i += 1
+        }
+        let scale = parse_f64_flag(args, "--scale", 1.0)
+        let w = parse_u64_flag(args, "--width", 0)
+        let h = parse_u64_flag(args, "--height", 0)
+        if flag_after(args, "--out") is .Some(p) {
+            try { save_document(session.doc, p, w, h, scale)? } catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+            out_line("Saved $p")
+        }
+        if flag_after(args, "--export") is .Some(p) {
+            try { save_document(session.doc, p, w, h, scale)? } catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+            out_line("Exported $p")
+        }
+        return .Some(0)
+    }
+    if sub == "batch" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: hvector batch SCRIPT.json [--in FILE] [--out FILE] [--export FILE]")
+            return .Some(2)
+        }
+        let script = std.sys.Fs.read_text(args[1].clone()) catch { _ => {
+            std.sys.Stdio.eprintln("error: cannot read batch script ${args[1]}")
+            return .Some(1)
+        } }
+        let doc = if flag_after(args, "--in") is .Some(in_path) {
+            load_document(in_path) catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+        } else {
+            vec_doc.Document.new("Batch Document", 800.0, 600.0)
+        }
+        let session = vec_engine.Session.new(doc)
+        let res = session.execute_batch(script)
+        if !res.ok {
+            std.sys.Stdio.eprintln("batch error: ${res.message}")
+            return .Some(1)
+        }
+        out_line("ok: ${res.message}")
+        let scale = parse_f64_flag(args, "--scale", 1.0)
+        let w = parse_u64_flag(args, "--width", 0)
+        let h = parse_u64_flag(args, "--height", 0)
+        if flag_after(args, "--out") is .Some(p) {
+            try { save_document(session.doc, p, w, h, scale)? } catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+            out_line("Saved $p")
+        }
+        if flag_after(args, "--export") is .Some(p) {
+            try { save_document(session.doc, p, w, h, scale)? } catch {
+                vec_io.IoError { why } => { std.sys.Stdio.eprintln("error: $why"); return .Some(1) }
+            }
+            out_line("Exported $p")
+        }
+        return .Some(0)
+    }
+    .None
+}

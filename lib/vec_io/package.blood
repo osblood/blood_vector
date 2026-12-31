@@ -1,0 +1,10 @@
+/// Vector format I/O: SVG reader & writer, native .bvec JSON and .bvecz ZIP project files, and PDF 1.4 vector export.
+Package {
+    name: "vec_io"
+    deps: [
+        Dep { name: "vec_geom", source: .Path { path: "../vec_geom" } }
+        Dep { name: "vec_doc", source: .Path { path: "../vec_doc" } }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

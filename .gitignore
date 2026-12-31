@@ -1,0 +1,16 @@
+target/
+.blood/
+.hero/
+.lab-build.lock
+__pycache__/
+.DS_Store
+*.log
+
+# Shared libraries mirrored by `make libs` from ../blood_lib and ../poraui.
+/lib/*
+# Own libraries tracked in git (listed in lib.own).
+!/lib/vec_geom/
+!/lib/vec_doc/
+!/lib/vec_render/
+!/lib/vec_io/
+!/lib/vec_engine/

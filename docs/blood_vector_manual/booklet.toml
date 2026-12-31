@@ -1,0 +1,16 @@
+title    = "Blood Vector Manual"
+subtitle = "Native vector graphics editor and headless CLI in Blood"
+author   = "OurWorld Engineering"
+date     = "December 2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
+tags     = ["blood", "vector", "graphics", "hvector"]
+
+[input]
+sort      = "alphabetical"
+recursive = true
+
+[toc]
+enabled = true
+depth   = 2
+title   = "Contents"

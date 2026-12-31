@@ -1,0 +1,75 @@
+/// Hostless PoraUI harness tests for `hvector` desktop workflows (checking both Model and speak()).
+namespace hvector
+
+priv fn open_harness(name: str, dark: bool = false) -> poraui.scene.Harness<Model, Msg> {
+    let m = scene(name, dark)
+    let h = poraui.scene.Harness.open<Model, Msg>(m, 1280.0, 800.0, dark)
+    h.redraw()
+    move h
+}
+
+test "tool rail switches active tool and updates status bar text" {
+    let h = open_harness("empty", false)
+    assert h.model.session.active_tool == .Select
+    assert h.speak("page/shell/statusbar/st_row/tool_lbl").contains("Select")
+    assert h.click("page/shell/workspace/tool_rail/tool_2")
+    h.redraw()
+    assert h.model.session.active_tool == .Rect
+    assert h.speak("page/shell/statusbar/st_row/tool_lbl").contains("Rectangle")
+}
+
+test "adding shapes updates document, inspector, and undo/redo restores state" {
+    let h = open_harness("empty", false)
+    assert h.model.session.doc.items.len() == 0
+    assert h.click("page/shell/workspace/right_dock/insp_scroll/quick_add/qa_r1/ins_rect")
+    h.redraw()
+    assert h.model.session.doc.items.len() == 1
+    assert h.speak("page/shell/statusbar/st_row/ab_info").contains("1 objects")
+
+    assert h.click("page/shell/workspace/right_dock/insp_scroll/quick_add/qa_r1/ins_star")
+    h.redraw()
+    assert h.model.session.doc.items.len() == 2
+
+    // Undo reverts star
+    assert h.click("page/shell/topbar/bar_row/undo")
+    h.redraw()
+    assert h.model.session.doc.items.len() == 1
+    assert h.speak("page/shell/statusbar/st_row/status_msg").contains("Undid")
+
+    // Redo brings star back
+    assert h.click("page/shell/topbar/bar_row/redo")
+    h.redraw()
+    assert h.model.session.doc.items.len() == 2
+}
+
+test "layers panel adds layer and toggles layer visibility" {
+    let h = open_harness("canvas", false)
+    let init_layers = h.model.session.doc.layers.len()
+    // Switch to Layers tab in right dock
+    h.model.right_tab = 1
+    h.redraw()
+    assert h.speak("page/shell/workspace/right_dock/layers_panel/layers_hdr/lbl").contains("Layers")
+    assert h.click("page/shell/workspace/right_dock/layers_panel/layers_hdr/add_layer")
+    h.redraw()
+    assert h.model.session.doc.layers.len() == init_layers + 1
+    let first_id = h.model.session.doc.layers[0].id
+    assert h.model.session.doc.layers[0].visible
+    assert h.click("page/shell/workspace/right_dock/layers_panel/layer_$first_id/lrow/vis")
+    h.redraw()
+    assert !h.model.session.doc.layers[0].visible
+}
+
+test "theme switch and grid toggle update model and accessible button labels" {
+    let h = open_harness("shapes", false)
+    assert !h.model.dark
+    assert h.speak("page/shell/topbar/bar_row/theme_btn/action").contains("Dark")
+    assert h.click("page/shell/topbar/bar_row/theme_btn")
+    h.redraw()
+    assert h.model.dark
+    assert h.speak("page/shell/topbar/bar_row/theme_btn/action").contains("Light")
+
+    assert h.model.session.show_grid
+    assert h.click("page/shell/topbar/bar_row/grid_btn")
+    h.redraw()
+    assert !h.model.session.show_grid
+}

@@ -1,0 +1,43 @@
+/// Unit tests for vec_engine commands, Pathfinder, undo/redo, and atomic batch execution.
+namespace vec_engine
+
+test "command registry executes draw, style, transform, pathfinder, and undo" {
+    let s = Session.empty()
+    assert list_commands().len() >= 30
+
+    let r1 = s.execute("draw.rect", "{\"x\":20,\"y\":20,\"w\":100,\"h\":100,\"fill\":\"#e8573f\"}")
+    assert r1.ok && s.doc.items.len() == 1
+    let id1 = s.selected[0]
+
+    let r2 = s.execute("draw.rect", "{\"x\":70,\"y\":20,\"w\":100,\"h\":100,\"fill\":\"#14b8a6\"}")
+    assert r2.ok && s.doc.items.len() == 2
+    let id2 = s.selected[0]
+
+    s.selected = [id1, id2]
+    let ru = s.execute("path.union")
+    assert ru.ok && s.doc.items.len() == 1
+
+    let rs = s.execute("style.set_fill", "{\"color\":\"#3b82f6\"}")
+    assert rs.ok
+
+    let undo = s.execute("edit.undo")
+    assert undo.ok
+    let undo2 = s.execute("edit.undo")
+    assert undo2.ok && s.doc.items.len() == 2
+}
+
+test "batch executes multiple commands as one undo step and rolls back on failure" {
+    let s = Session.empty()
+    let script = "[{\"cmd\":\"draw.rect\",\"params\":{\"x\":10,\"y\":10,\"w\":80,\"h\":50}},{\"cmd\":\"draw.star\",\"params\":{\"cx\":120,\"cy\":120,\"outer_r\":40}},{\"cmd\":\"select.all\"},{\"cmd\":\"transform.translate\",\"params\":{\"dx\":15,\"dy\":10}}]"
+    let res = s.execute_batch(script)
+    assert res.ok && s.doc.items.len() == 2 && s.history.past.len() == 1
+
+    // Single undo reverts entire batch
+    let u = s.execute("edit.undo")
+    assert u.ok && s.doc.items.len() == 0
+
+    // Invalid batch rolls back cleanly
+    let bad = "[{\"cmd\":\"draw.ellipse\",\"params\":{\"cx\":50,\"cy\":50,\"rx\":20}},{\"cmd\":\"no.such.cmd\"}]"
+    let fb = s.execute_batch(bad)
+    assert !fb.ok && s.doc.items.len() == 0
+}

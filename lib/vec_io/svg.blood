@@ -1,0 +1,494 @@
+/// SVG 1.1/2.0 writer and XML-based SVG reader (paths, shapes, gradients, transforms, groups, text).
+namespace vec_io
+
+/// Common I/O error for vector format parsing and writing.
+pub struct IoError {
+    pub why: str
+}
+
+priv fn esc_xml(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    xml.escape_attr(mut b, s)
+    b.to_str() ?? s
+}
+
+priv fn fmt_n(x: f64) -> str { vec_geom.fmt_num(x, 3) }
+
+priv fn cap_str(c: vec_doc.LineCap) -> str {
+    match c { .Butt => "butt", .Round => "round", .Square => "square" }
+}
+
+priv fn join_str(j: vec_doc.LineJoin) -> str {
+    match j { .Miter => "miter", .Round => "round", .Bevel => "bevel" }
+}
+
+/// Export a document's primary artboard to clean standalone SVG.
+pub fn export_svg(doc: vec_doc.Document) -> str {
+    let ab = doc.primary_artboard()
+    let defs = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.new()
+    let grad_idx: u64 = 0
+
+    // Optional background rectangle if non-transparent
+    if ab.background.a > 0 {
+        body.push_str("  <rect x=\"${fmt_n(ab.x)}\" y=\"${fmt_n(ab.y)}\" width=\"${fmt_n(ab.width)}\" height=\"${fmt_n(ab.height)}\" fill=\"${ab.background.to_hex_rgb()}\"")
+        if ab.background.a < 255 {
+            body.push_str(" fill-opacity=\"${fmt_n(ab.background.a.to_f64() / 255.0)}\"")
+        }
+        body.push_str("/>\n")
+    }
+
+    for layer in doc.layers {
+        if !layer.visible { continue }
+        body.push_str("  <g id=\"${esc_xml(layer.name)}\"")
+        if layer.opacity < 0.999 { body.push_str(" opacity=\"${fmt_n(layer.opacity)}\"") }
+        body.push_str(">\n")
+        for item in doc.items {
+            if item.layer_id != layer.id || !item.visible { continue }
+            let fill_attr = "none"
+            let fill_op_attr = ""
+            match item.style.fill {
+                .None => {}
+                .Solid { color } => {
+                    fill_attr = color.to_hex_rgb()
+                    if color.a < 255 { fill_op_attr = " fill-opacity=\"${fmt_n(color.a.to_f64() / 255.0)}\"" }
+                }
+                .Linear { grad } => {
+                    grad_idx += 1
+                    let gid = "lg_$grad_idx"
+                    let units = if grad.user_space { "userSpaceOnUse" } else { "objectBoundingBox" }
+                    defs.push_str("    <linearGradient id=\"$gid\" x1=\"${fmt_n(grad.x1)}\" y1=\"${fmt_n(grad.y1)}\" x2=\"${fmt_n(grad.x2)}\" y2=\"${fmt_n(grad.y2)}\" gradientUnits=\"$units\">\n")
+                    for st in grad.stops {
+                        defs.push_str("      <stop offset=\"${fmt_n(st.offset)}\" stop-color=\"${st.color.to_hex_rgb()}\"")
+                        if st.color.a < 255 { defs.push_str(" stop-opacity=\"${fmt_n(st.color.a.to_f64() / 255.0)}\"") }
+                        defs.push_str("/>\n")
+                    }
+                    defs.push_str("    </linearGradient>\n")
+                    fill_attr = "url(#$gid)"
+                }
+                .Radial { grad } => {
+                    grad_idx += 1
+                    let gid = "rg_$grad_idx"
+                    let units = if grad.user_space { "userSpaceOnUse" } else { "objectBoundingBox" }
+                    defs.push_str("    <radialGradient id=\"$gid\" cx=\"${fmt_n(grad.cx)}\" cy=\"${fmt_n(grad.cy)}\" r=\"${fmt_n(grad.r)}\" fx=\"${fmt_n(grad.fx)}\" fy=\"${fmt_n(grad.fy)}\" gradientUnits=\"$units\">\n")
+                    for st in grad.stops {
+                        defs.push_str("      <stop offset=\"${fmt_n(st.offset)}\" stop-color=\"${st.color.to_hex_rgb()}\"")
+                        if st.color.a < 255 { defs.push_str(" stop-opacity=\"${fmt_n(st.color.a.to_f64() / 255.0)}\"") }
+                        defs.push_str("/>\n")
+                    }
+                    defs.push_str("    </radialGradient>\n")
+                    fill_attr = "url(#$gid)"
+                }
+            }
+            let common = std.bytes.Bytes.new()
+            common.push_str(" fill=\"$fill_attr\"$fill_op_attr")
+            if item.style.fill_rule == .EvenOdd { common.push_str(" fill-rule=\"evenodd\"") }
+            if item.style.stroke is .Some(st) {
+                match st.paint {
+                    .Solid { color } => {
+                        common.push_str(" stroke=\"${color.to_hex_rgb()}\" stroke-width=\"${fmt_n(st.width)}\"")
+                        if color.a < 255 { common.push_str(" stroke-opacity=\"${fmt_n(color.a.to_f64() / 255.0)}\"") }
+                        if st.cap != .Butt { common.push_str(" stroke-linecap=\"${cap_str(st.cap)}\"") }
+                        if st.join != .Miter { common.push_str(" stroke-linejoin=\"${join_str(st.join)}\"") }
+                        if !st.dash.is_empty() {
+                            let ds: Vec<str> = []
+                            for dv in st.dash { ds.push(fmt_n(dv)) }
+                            common.push_str(" stroke-dasharray=\"${std.text.join(ds, " ")}\"")
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if item.style.opacity < 0.999 { common.push_str(" opacity=\"${fmt_n(item.style.opacity)}\"") }
+            if !item.transform.is_identity() {
+                let m = item.transform
+                common.push_str(" transform=\"matrix(${fmt_n(m.a)} ${fmt_n(m.b)} ${fmt_n(m.c)} ${fmt_n(m.d)} ${fmt_n(m.tx)} ${fmt_n(m.ty)})\"")
+            }
+            let attrs = common.to_str() ?? ""
+            let id_attr = if item.name != "" { " id=\"${esc_xml(item.name)}\"" } else { "" }
+            match item.kind {
+                .Rect { x, y, w, h, rx, ry } => {
+                    let r_attr = if rx > 0.0 || ry > 0.0 { " rx=\"${fmt_n(rx)}\" ry=\"${fmt_n(ry)}\"" } else { "" }
+                    body.push_str("    <rect$id_attr x=\"${fmt_n(x)}\" y=\"${fmt_n(y)}\" width=\"${fmt_n(w)}\" height=\"${fmt_n(h)}\"$r_attr$attrs/>\n")
+                }
+                .Ellipse { cx, cy, rx, ry } => {
+                    body.push_str("    <ellipse$id_attr cx=\"${fmt_n(cx)}\" cy=\"${fmt_n(cy)}\" rx=\"${fmt_n(rx)}\" ry=\"${fmt_n(ry)}\"$attrs/>\n")
+                }
+                .Line { x1, y1, x2, y2 } => {
+                    body.push_str("    <line$id_attr x1=\"${fmt_n(x1)}\" y1=\"${fmt_n(y1)}\" x2=\"${fmt_n(x2)}\" y2=\"${fmt_n(y2)}\"$attrs/>\n")
+                }
+                .Polygon { .. } | .Star { .. } | .Path { .. } => {
+                    let d_str = item.kind.to_path().to_svg_d(3)
+                    body.push_str("    <path$id_attr d=\"$d_str\"$attrs/>\n")
+                }
+                .Text { x, y, content, font_size, font_family, bold, align } => {
+                    let anchor = match align { .Start => "start", .Center => "middle", .End => "end" }
+                    let weight = if bold { " font-weight=\"bold\"" } else { "" }
+                    body.push_str("    <text$id_attr x=\"${fmt_n(x)}\" y=\"${fmt_n(y)}\" font-family=\"${esc_xml(font_family)}\" font-size=\"${fmt_n(font_size)}\"$weight text-anchor=\"$anchor\"$attrs>${esc_xml(content)}</text>\n")
+                }
+                .Group { .. } => {}
+            }
+        }
+        body.push_str("  </g>\n")
+    }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${fmt_n(ab.width)}\" height=\"${fmt_n(ab.height)}\" viewBox=\"${fmt_n(ab.x)} ${fmt_n(ab.y)} ${fmt_n(ab.width)} ${fmt_n(ab.height)}\">\n")
+    if doc.title != "" { out.push_str("  <title>${esc_xml(doc.title)}</title>\n") }
+    if !defs.is_empty() {
+        out.push_str("  <defs>\n")
+        out.push_bytes(defs.view_of())
+        out.push_str("  </defs>\n")
+    }
+    out.push_bytes(body.view_of())
+    out.push_str("</svg>\n")
+    out.to_str() ?? ""
+}
+
+priv fn parse_num_opt(s: str) -> Option<f64> {
+    let t = s.trim()
+    if t.is_empty() { return .None }
+    // Strip trailing px/pt/%
+    let clean = t
+    if clean.ends_with("px") || clean.ends_with("pt") { clean = clean[0..clean.len() - 2].clone() }
+    else if clean.ends_with("%") {
+        let base = clean[0..clean.len() - 1].clone()
+        if (try std.num.parse_f64(base)) is .Ok(v) { return .Some(v / 100.0) }
+        return .None
+    }
+    if (try std.num.parse_f64(clean)) is .Ok(v) { .Some(v) } else { .None }
+}
+
+priv fn parse_num_list(s: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let spaced = s.replace(",", " ")
+    for tok in std.text.split_whitespace(spaced) {
+        if parse_num_opt(tok) is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+priv fn parse_svg_transform(s: str) -> vec_geom.Affine {
+    let m = vec_geom.Affine.identity()
+    let bs = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        while i < bs.len() && (bs[i] == ' ' || bs[i] == '\t' || bs[i] == '\n' || bs[i] == ',') { i += 1 }
+        let name_start = i
+        while i < bs.len() && bs[i] != '(' { i += 1 }
+        if i >= bs.len() { break }
+        let name = std.text.ascii_lower_str(s[name_start..i].trim())
+        i += 1
+        let arg_start = i
+        while i < bs.len() && bs[i] != ')' { i += 1 }
+        let args = parse_num_list(s[arg_start..i].clone())
+        if i < bs.len() { i += 1 }
+        if name == "translate" && args.len() >= 1 {
+            let dy = if args.len() >= 2 { args[1] } else { 0.0 }
+            m = m.mul(vec_geom.Affine.translate(args[0], dy))
+        } else if name == "scale" && args.len() >= 1 {
+            let sy = if args.len() >= 2 { args[1] } else { args[0] }
+            m = m.mul(vec_geom.Affine.scale(args[0], sy))
+        } else if name == "rotate" && args.len() >= 1 {
+            if args.len() >= 3 {
+                m = m.mul(vec_geom.Affine.rotate_at(args[0], vec_geom.Pt.new(args[1], args[2])))
+            } else {
+                m = m.mul(vec_geom.Affine.rotate_deg(args[0]))
+            }
+        } else if name == "matrix" && args.len() >= 6 {
+            m = m.mul(vec_geom.Affine { a: args[0], b: args[1], c: args[2], d: args[3], tx: args[4], ty: args[5] })
+        }
+    }
+    m
+}
+
+priv fn parse_inline_style(style_str: str, mut attrs: Map<str, str>) {
+    for decl in style_str.split(";") {
+        let parts = decl.split(":")
+        if parts.len() >= 2 {
+            let k = std.text.ascii_lower_str(parts[0].trim())
+            let v = parts[1].trim()
+            if !k.is_empty() && !v.is_empty() { attrs.insert(k, v) }
+        }
+    }
+}
+
+priv fn resolve_paint(
+    val: str,
+    lgrads: Map<str, vec_doc.LinearGrad>,
+    rgrads: Map<str, vec_doc.RadialGrad>,
+    opacity: f64,
+) -> vec_doc.Paint {
+    let t = val.trim()
+    if t.is_empty() || t == "none" { return .None }
+    if t.starts_with("url(#") && t.ends_with(")") {
+        let id = t[5..t.len() - 1].clone()
+        if lgrads.lookup(id) is .Some(g) { return .Linear { grad: g } }
+        if rgrads.lookup(id) is .Some(g) { return .Radial { grad: g } }
+        return .None
+    }
+    if vec_doc.Color.parse(t) is .Some(c) {
+        let col = if opacity < 0.999 { c.with_alpha((c.a.to_f64() / 255.0) * opacity) } else { c }
+        return .Solid { color: col }
+    }
+    .None
+}
+
+priv fn parse_style_from_attrs(
+    attrs: Map<str, str>,
+    lgrads: Map<str, vec_doc.LinearGrad>,
+    rgrads: Map<str, vec_doc.RadialGrad>,
+) -> vec_doc.Style {
+    let opacity = if attrs.lookup("opacity") is .Some(v) { parse_num_opt(v) ?? 1.0 } else { 1.0 }
+    let fill_op = if attrs.lookup("fill-opacity") is .Some(v) { parse_num_opt(v) ?? 1.0 } else { 1.0 }
+    let stroke_op = if attrs.lookup("stroke-opacity") is .Some(v) { parse_num_opt(v) ?? 1.0 } else { 1.0 }
+    let fill = if attrs.lookup("fill") is .Some(v) {
+        resolve_paint(v, lgrads, rgrads, fill_op)
+    } else {
+        // SVG default fill is black
+        vec_doc.Paint.Solid { color: vec_doc.Color.black().with_alpha(fill_op) }
+    }
+    let fill_rule = if (attrs.lookup("fill-rule") ?? "") == "evenodd" { vec_doc.FillRule.EvenOdd } else { vec_doc.FillRule.NonZero }
+    let stroke: Option<vec_doc.Stroke> = .None
+    if attrs.lookup("stroke") is .Some(sv) {
+        let sp = resolve_paint(sv, lgrads, rgrads, stroke_op)
+        if !(sp is .None) {
+            let sw = if attrs.lookup("stroke-width") is .Some(w) { parse_num_opt(w) ?? 1.0 } else { 1.0 }
+            let cap = match attrs.lookup("stroke-linecap") ?? "" {
+                "round" => vec_doc.LineCap.Round
+                "square" => vec_doc.LineCap.Square
+                _ => vec_doc.LineCap.Butt
+            }
+            let join = match attrs.lookup("stroke-linejoin") ?? "" {
+                "round" => vec_doc.LineJoin.Round
+                "bevel" => vec_doc.LineJoin.Bevel
+                _ => vec_doc.LineJoin.Miter
+            }
+            let dash: Vec<f64> = if attrs.lookup("stroke-dasharray") is .Some(dv) { parse_num_list(dv) } else { [] }
+            stroke = .Some(vec_doc.Stroke { paint: sp, width: sw, cap, join, dash })
+        }
+    }
+    vec_doc.Style { fill, fill_rule, stroke, opacity }
+}
+
+/// Import an SVG document string into a `vec_doc.Document`.
+pub fn import_svg(svg_text: str) -> vec_doc.Document fails { IoError } {
+    let doc = vec_doc.Document.new("Imported SVG", 800.0, 600.0)
+    let bytes = std.bytes.of_str(svg_text)
+    let scanner = xml.Scanner.new()
+    scanner.push(bytes.view_of())
+    scanner.finish()
+
+    let lgrads = Map.new<str, vec_doc.LinearGrad>()
+    let rgrads = Map.new<str, vec_doc.RadialGrad>()
+    let cur_lgrad: Option<(str, vec_doc.LinearGrad)> = .None
+    let cur_rgrad: Option<(str, vec_doc.RadialGrad)> = .None
+    let tf_stack: Vec<vec_geom.Affine> = [vec_geom.Affine.identity()]
+    let in_title = false
+    let in_text = false
+    let text_x = 0.0
+    let text_y = 0.0
+    let text_size = 24.0
+    let text_bold = false
+    let text_name = "Text"
+    let text_style = vec_doc.Style {}
+    let text_tf = vec_geom.Affine.identity()
+    let text_buf = ""
+    let item_counter: u64 = 0
+
+    loop {
+        let step = scanner.next() catch { _ => fail IoError { why: "Invalid XML in SVG input" } }
+        match step {
+            .Eof | .NeedMore => break
+            .Token { token } => {
+                let buf = scanner.buffer()
+                match token.kind {
+                    .StartTag | .EmptyTag => {
+                        let tag_bytes = token.local(buf)
+                        let tag = std.text.ascii_lower_str(std.text.from_utf8_slice(tag_bytes) catch { std.Malformed { .. } => fail IoError { why: "Non-UTF8 tag in SVG" } })
+                        let is_empty = token.kind == .EmptyTag
+                        let attrs = Map.new<str, str>()
+                        let ait = token.attrs(buf)
+                        while ait.next(buf) is .Some(a) {
+                            let k = std.text.ascii_lower_str(std.text.from_utf8_slice(a.local(buf)) catch { std.Malformed { .. } => fail IoError { why: "Non-UTF8 attr in SVG" } })
+                            let v = a.value(buf)
+                            if k == "style" { parse_inline_style(v, mut attrs) }
+                            else { attrs.insert(k, v) }
+                        }
+                        let parent_tf = tf_stack[tf_stack.len() - 1]
+                        let local_tf = if attrs.lookup("transform") is .Some(tf_s) { parse_svg_transform(tf_s) } else { vec_geom.Affine.identity() }
+                        let eff_tf = parent_tf.mul(local_tf)
+                        if !is_empty { tf_stack.push(eff_tf) }
+
+                        if tag == "svg" {
+                            let w = parse_num_opt(attrs.lookup("width") ?? "") ?? 800.0
+                            let h = parse_num_opt(attrs.lookup("height") ?? "") ?? 600.0
+                            let vx = 0.0
+                            let vy = 0.0
+                            if attrs.lookup("viewbox") is .Some(vb) {
+                                let ns = parse_num_list(vb)
+                                if ns.len() >= 4 { vx = ns[0]; vy = ns[1]; w = ns[2]; h = ns[3] }
+                            }
+                            doc.artboards[0].x = vx
+                            doc.artboards[0].y = vy
+                            doc.artboards[0].width = std.f64.max(1.0, w)
+                            doc.artboards[0].height = std.f64.max(1.0, h)
+                            doc.artboards[0].background = vec_doc.Color.transparent()
+                        } else if tag == "title" && !is_empty {
+                            in_title = true
+                        } else if tag == "lineargradient" {
+                            let id = attrs.lookup("id") ?? ""
+                            let units = (attrs.lookup("gradientunits") ?? "") == "userSpaceOnUse"
+                            let g = vec_doc.LinearGrad {
+                                x1: parse_num_opt(attrs.lookup("x1") ?? "") ?? 0.0
+                                y1: parse_num_opt(attrs.lookup("y1") ?? "") ?? 0.0
+                                x2: parse_num_opt(attrs.lookup("x2") ?? "") ?? (if units { 100.0 } else { 1.0 })
+                                y2: parse_num_opt(attrs.lookup("y2") ?? "") ?? 0.0
+                                user_space: units
+                            }
+                            if is_empty { if !id.is_empty() { lgrads.insert(id, g) } }
+                            else { cur_lgrad = .Some((id, g)) }
+                        } else if tag == "radialgradient" {
+                            let id = attrs.lookup("id") ?? ""
+                            let units = (attrs.lookup("gradientunits") ?? "") == "userSpaceOnUse"
+                            let cx = parse_num_opt(attrs.lookup("cx") ?? "") ?? 0.5
+                            let cy = parse_num_opt(attrs.lookup("cy") ?? "") ?? 0.5
+                            let r = parse_num_opt(attrs.lookup("r") ?? "") ?? 0.5
+                            let g = vec_doc.RadialGrad {
+                                cx, cy, r
+                                fx: parse_num_opt(attrs.lookup("fx") ?? "") ?? cx
+                                fy: parse_num_opt(attrs.lookup("fy") ?? "") ?? cy
+                                user_space: units
+                            }
+                            if is_empty { if !id.is_empty() { rgrads.insert(id, g) } }
+                            else { cur_rgrad = .Some((id, g)) }
+                        } else if tag == "stop" {
+                            let off = parse_num_opt(attrs.lookup("offset") ?? "") ?? 0.0
+                            let col = vec_doc.Color.parse(attrs.lookup("stop-color") ?? "#000000") ?? vec_doc.Color.black()
+                            let sop = parse_num_opt(attrs.lookup("stop-opacity") ?? "") ?? 1.0
+                            let st = vec_doc.GradStop { offset: std.f64.clamp(off, 0.0, 1.0), color: col.with_alpha((col.a.to_f64() / 255.0) * sop) }
+                            if cur_lgrad is .Some((gid, g)) {
+                                let g2 = g.clone()
+                                g2.stops.push(st)
+                                cur_lgrad = .Some((gid.clone(), g2))
+                            } else if cur_rgrad is .Some((gid, g)) {
+                                let g2 = g.clone()
+                                g2.stops.push(st)
+                                cur_rgrad = .Some((gid.clone(), g2))
+                            }
+                        } else if tag == "rect" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Rect $item_counter"
+                            let x = parse_num_opt(attrs.lookup("x") ?? "") ?? 0.0
+                            let y = parse_num_opt(attrs.lookup("y") ?? "") ?? 0.0
+                            let w = parse_num_opt(attrs.lookup("width") ?? "") ?? 0.0
+                            let h = parse_num_opt(attrs.lookup("height") ?? "") ?? 0.0
+                            let rx = parse_num_opt(attrs.lookup("rx") ?? "") ?? 0.0
+                            let ry = parse_num_opt(attrs.lookup("ry") ?? "") ?? rx
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Rect { x, y, w, h, rx, ry }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "circle" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Circle $item_counter"
+                            let cx = parse_num_opt(attrs.lookup("cx") ?? "") ?? 0.0
+                            let cy = parse_num_opt(attrs.lookup("cy") ?? "") ?? 0.0
+                            let r = parse_num_opt(attrs.lookup("r") ?? "") ?? 0.0
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Ellipse { cx, cy, rx: r, ry: r }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "ellipse" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Ellipse $item_counter"
+                            let cx = parse_num_opt(attrs.lookup("cx") ?? "") ?? 0.0
+                            let cy = parse_num_opt(attrs.lookup("cy") ?? "") ?? 0.0
+                            let rx = parse_num_opt(attrs.lookup("rx") ?? "") ?? 0.0
+                            let ry = parse_num_opt(attrs.lookup("ry") ?? "") ?? 0.0
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Ellipse { cx, cy, rx, ry }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "line" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Line $item_counter"
+                            let x1 = parse_num_opt(attrs.lookup("x1") ?? "") ?? 0.0
+                            let y1 = parse_num_opt(attrs.lookup("y1") ?? "") ?? 0.0
+                            let x2 = parse_num_opt(attrs.lookup("x2") ?? "") ?? 0.0
+                            let y2 = parse_num_opt(attrs.lookup("y2") ?? "") ?? 0.0
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Line { x1, y1, x2, y2 }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "polygon" || tag == "polyline" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Polygon $item_counter"
+                            let ns = parse_num_list(attrs.lookup("points") ?? "")
+                            let p = vec_geom.Path.new()
+                            let k: u64 = 0
+                            while k + 1 < ns.len() {
+                                if k == 0 { p.move_to(ns[k], ns[k + 1]) } else { p.line_to(ns[k], ns[k + 1]) }
+                                k += 2
+                            }
+                            if tag == "polygon" && !p.is_empty() { p.close() }
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Path { path: p }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "path" {
+                            item_counter += 1
+                            let name = attrs.lookup("id") ?? "Path $item_counter"
+                            let d_attr = attrs.lookup("d") ?? ""
+                            let path = vec_geom.Path.parse_svg_d(d_attr)
+                            let style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            let id = doc.add_item(name, .Path { path }, style)
+                            if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = eff_tf }
+                        } else if tag == "text" && !is_empty {
+                            item_counter += 1
+                            in_text = true
+                            text_buf = ""
+                            text_name = attrs.lookup("id") ?? "Text $item_counter"
+                            text_x = parse_num_opt(attrs.lookup("x") ?? "") ?? 0.0
+                            text_y = parse_num_opt(attrs.lookup("y") ?? "") ?? 0.0
+                            text_size = parse_num_opt(attrs.lookup("font-size") ?? "") ?? 24.0
+                            text_bold = (attrs.lookup("font-weight") ?? "") == "bold"
+                            text_style = parse_style_from_attrs(attrs, lgrads, rgrads)
+                            text_tf = eff_tf
+                        }
+                    }
+                    .Text => {
+                        let txt = xml.decode(token.content(buf))
+                        if in_title {
+                            let clean = txt.trim()
+                            if !clean.is_empty() { doc.title = clean }
+                        } else if in_text {
+                            text_buf.push(txt)
+                        }
+                    }
+                    .EndTag => {
+                        let tag = std.text.ascii_lower_str(std.text.from_utf8_slice(token.local(buf)) catch { std.Malformed { .. } => fail IoError { why: "Non-UTF8 closing tag in SVG" } })
+                        if tf_stack.len() > 1 { tf_stack = tf_stack.slice(0, tf_stack.len() - 1) }
+                        if tag == "title" { in_title = false }
+                        if tag == "lineargradient" {
+                            if cur_lgrad.take() is .Some((gid, g)) {
+                                if !gid.is_empty() { lgrads.insert(gid, g) }
+                            }
+                        }
+                        if tag == "radialgradient" {
+                            if cur_rgrad.take() is .Some((gid, g)) {
+                                if !gid.is_empty() { rgrads.insert(gid, g) }
+                            }
+                        }
+                        if tag == "text" && in_text {
+                            in_text = false
+                            let clean = text_buf.trim()
+                            if !clean.is_empty() {
+                                let id = doc.add_item(text_name, .Text { x: text_x, y: text_y, content: clean, font_size: text_size, bold: text_bold }, text_style.clone())
+                                if doc.find_item_idx(id) is .Some(ix) { doc.items[ix].transform = text_tf }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    doc
+}

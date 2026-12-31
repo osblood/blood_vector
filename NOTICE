@@ -1,0 +1,20 @@
+blood_vector
+Copyright 2026 Incubaid NV, Belgium
+
+Licensed under the Apache License, Version 2.0: see LICENSE.
+
+Source: https://forge.ourworld.tf/blood_code/blood_vector
+
+blood_vector is a clean-room port to the Blood programming language inspired by
+VectorCraft (https://github.com/storytold/vectorcraft, https://getartcraft.com/apps/vectorcraft),
+copyright (c) 2026 ArtCraft Team and the VectorCraft contributors, dual-licensed
+under the MIT License or Apache License, Version 2.0 (referenced here under
+Apache License, Version 2.0).
+
+All Blood code in this repository was written from scratch for Blood 0.0.28 and
+BloodHeroUI (PoraUI) while following VectorCraft's architecture: layered document
+model, unified command registry, CPU RGBA rasterizer, SVG/PDF/native I/O, and
+headless CLI + desktop editor parity.
+
+ArtCraft and VectorCraft names, wordmarks, and brand logos remain trademarks of
+the ArtCraft Team and are not included in this repository.

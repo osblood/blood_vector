@@ -1,0 +1,242 @@
+/// Stroke expansion (dashes, caps, joins) and built-in vector stroke glyphs for text rendering.
+namespace vec_render
+
+/// Split a polyline into dashed sub-polylines using `dash` pattern and `dash_offset`.
+pub fn apply_dash(poly: vec_geom.Polyline, dash: [f64], offset: f64) -> Vec<vec_geom.Polyline> {
+    if dash.len == 0 { return [poly.clone()] }
+    let pattern: Vec<f64> = []
+    let sum = 0.0
+    for d in dash {
+        let v = std.f64.max(d, 0.0)
+        pattern.push(v)
+        sum += v
+    }
+    if sum < 1.0e-6 { return [poly.clone()] }
+    // SVG spec: odd dash array length repeats to make even
+    if pattern.len() % 2 == 1 {
+        let orig = pattern.len()
+        for i in 0..orig { pattern.push(pattern[i]) }
+        sum *= 2.0
+    }
+    let pts = poly.pts.clone()
+    if poly.closed && pts.len() >= 2 { pts.push(pts[0]) }
+    if pts.len() < 2 { return [] }
+    let phase = std.f64.rem_euclid(offset, sum)
+    let pat_i: u64 = 0
+    while phase >= pattern[pat_i] && pat_i + 1 < pattern.len() {
+        phase -= pattern[pat_i]
+        pat_i += 1
+    }
+    let rem = pattern[pat_i] - phase
+    let drawing = (pat_i % 2) == 0
+    let out: Vec<vec_geom.Polyline> = []
+    let cur_pts: Vec<vec_geom.Pt> = []
+    if drawing { cur_pts.push(pts[0]) }
+    for i in 1..pts.len() {
+        let a = pts[i - 1]
+        let b = pts[i]
+        let seg_len = a.dist(b)
+        if seg_len < 1.0e-9 { continue }
+        let pos = 0.0
+        while pos < seg_len - 1.0e-9 {
+            let take = std.f64.min(rem, seg_len - pos)
+            let next_pos = pos + take
+            let p_end = a.lerp(b, next_pos / seg_len)
+            if drawing {
+                if cur_pts.is_empty() { cur_pts.push(a.lerp(b, pos / seg_len)) }
+                cur_pts.push(p_end)
+            }
+            pos = next_pos
+            rem -= take
+            if rem <= 1.0e-9 {
+                if drawing && cur_pts.len() >= 2 {
+                    out.push(vec_geom.Polyline { pts: std.mem.replace(mut cur_pts, []), closed: false })
+                } else {
+                    cur_pts.clear()
+                }
+                pat_i = (pat_i + 1) % pattern.len()
+                drawing = (pat_i % 2) == 0
+                rem = pattern[pat_i]
+                if drawing && pos < seg_len - 1.0e-9 { cur_pts.push(p_end) }
+            }
+        }
+    }
+    if drawing && cur_pts.len() >= 2 {
+        out.push(vec_geom.Polyline { pts: cur_pts, closed: false })
+    }
+    out
+}
+
+priv fn add_arc_points(mut out: Vec<vec_geom.Pt>, center: vec_geom.Pt, radius: f64, a0: f64, sweep: f64, steps: u64) {
+    for i in 1..=steps {
+        let ang = a0 + sweep * i.to_f64() / steps.to_f64()
+        out.push(vec_geom.Pt.new(center.x + radius * std.f64.cos(ang), center.y + radius * std.f64.sin(ang)))
+    }
+}
+
+/// Expand a single segment into a thick quad (plus optional round/square endcaps) as closed fill polygons.
+priv fn expand_polyline_stroke(poly: vec_geom.Polyline, st: vec_doc.Stroke, mut out: Vec<vec_geom.Polyline>) {
+    let n = poly.pts.len()
+    if n < 2 || st.width <= 0.0 { return }
+    let hw = st.width * 0.5
+    let edge_count = if poly.closed { n } else { n - 1 }
+    // Emit each segment ribbon
+    for i in 0..edge_count {
+        let a = poly.pts[i]
+        let b = poly.pts[(i + 1) % n]
+        let d = b.sub(a)
+        let len = d.len()
+        if len < 1.0e-9 { continue }
+        let dir = d.scale(1.0 / len)
+        let nrm = vec_geom.Pt.new(-dir.y * hw, dir.x * hw)
+        let sa = if !poly.closed && i == 0 && st.cap == .Square { a.sub(dir.scale(hw)) } else { a }
+        let sb = if !poly.closed && i + 1 == edge_count && st.cap == .Square { b.add(dir.scale(hw)) } else { b }
+        out.push(vec_geom.Polyline {
+            pts: [sa.sub(nrm), sb.sub(nrm), sb.add(nrm), sa.add(nrm)]
+            closed: true
+        })
+        // Round caps at open endpoints
+        if !poly.closed && st.cap == .Round {
+            if i == 0 {
+                let ang = std.f64.atan2(nrm.y, nrm.x)
+                let cap: Vec<vec_geom.Pt> = [a.add(nrm)]
+                add_arc_points(mut cap, a, hw, ang, std.f64.PI, 8)
+                out.push(vec_geom.Polyline { pts: cap, closed: true })
+            }
+            if i + 1 == edge_count {
+                let ang = std.f64.atan2(-nrm.y, -nrm.x)
+                let cap: Vec<vec_geom.Pt> = [b.sub(nrm)]
+                add_arc_points(mut cap, b, hw, ang, std.f64.PI, 8)
+                out.push(vec_geom.Polyline { pts: cap, closed: true })
+            }
+        }
+    }
+    // Emit joins at interior vertices
+    let join_start: u64 = if poly.closed { 0 } else { 1 }
+    let join_end: u64 = if poly.closed { n } else { n - 1 }
+    for i in join_start..join_end {
+        let prev = poly.pts[(i + n - 1) % n]
+        let cur = poly.pts[i]
+        let next = poly.pts[(i + 1) % n]
+        let d1 = cur.sub(prev).norm()
+        let d2 = next.sub(cur).norm()
+        if d1.len_sq() < 1.0e-9 || d2.len_sq() < 1.0e-9 { continue }
+        let cr = d1.cross(d2)
+        if std.f64.abs(cr) < 1.0e-4 { continue }
+        let side = if cr > 0.0 { -1.0 } else { 1.0 }
+        let n1 = vec_geom.Pt.new(-d1.y * hw * side, d1.x * hw * side)
+        let n2 = vec_geom.Pt.new(-d2.y * hw * side, d2.x * hw * side)
+        let p1 = cur.add(n1)
+        let p2 = cur.add(n2)
+        match st.join {
+            .Round => {
+                let a0 = std.f64.atan2(n1.y, n1.x)
+                let a1 = std.f64.atan2(n2.y, n2.x)
+                let sweep = a1 - a0
+                if side > 0.0 && sweep < 0.0 { sweep += std.f64.TAU }
+                if side < 0.0 && sweep > 0.0 { sweep -= std.f64.TAU }
+                let fan: Vec<vec_geom.Pt> = [cur, p1]
+                add_arc_points(mut fan, cur, hw, a0, sweep, 6)
+                out.push(vec_geom.Polyline { pts: fan, closed: true })
+            }
+            .Miter => {
+                let bis = n1.add(n2)
+                let blen = bis.len()
+                let miter_ok = false
+                if blen > 1.0e-6 {
+                    let bdir = bis.scale(1.0 / blen)
+                    let cos_half = bdir.dot(n1.scale(1.0 / hw))
+                    if cos_half > 1.0e-4 && (1.0 / cos_half) <= st.miter_limit {
+                        let tip = cur.add(bdir.scale(hw / cos_half))
+                        out.push(vec_geom.Polyline { pts: [cur, p1, tip, p2], closed: true })
+                        miter_ok = true
+                    }
+                }
+                if !miter_ok {
+                    out.push(vec_geom.Polyline { pts: [cur, p1, p2], closed: true })
+                }
+            }
+            .Bevel => {
+                out.push(vec_geom.Polyline { pts: [cur, p1, p2], closed: true })
+            }
+        }
+    }
+}
+
+/// Convert a path and stroke style into closed fill polylines representing the stroked geometry.
+pub fn stroke_to_polylines(path: vec_geom.Path, st: vec_doc.Stroke, tol: f64 = 0.25) -> Vec<vec_geom.Polyline> {
+    let out: Vec<vec_geom.Polyline> = []
+    for poly in path.flatten(tol) {
+        let dashed: Vec<vec_geom.Polyline> = if st.dash.is_empty() { [poly.clone()] } else { apply_dash(poly, st.dash.view_of(), st.dash_offset) }
+        for seg_poly in dashed {
+            expand_polyline_stroke(seg_poly, st, mut out)
+        }
+    }
+    out
+}
+
+/// Minimal clean vector stroke glyph builder (uppercase, lowercase mapped to caps, digits, punctuation)
+/// so Text items render visibly and crisply in rasterized PNG/JPEG exports without external font files.
+priv fn glyph_strokes(ch: u8) -> Vec<(f64, f64, f64, f64)> {
+    let c = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }
+    match c {
+        'A' => [(0.0, 1.0, 0.5, 0.0), (0.5, 0.0, 1.0, 1.0), (0.2, 0.65, 0.8, 0.65)]
+        'B' => [(0.1, 0.0, 0.1, 1.0), (0.1, 0.0, 0.75, 0.0), (0.75, 0.0, 0.9, 0.22), (0.9, 0.22, 0.75, 0.48), (0.1, 0.48, 0.75, 0.48), (0.75, 0.48, 0.92, 0.74), (0.92, 0.74, 0.75, 1.0), (0.75, 1.0, 0.1, 1.0)]
+        'C' => [(0.9, 0.15, 0.55, 0.0), (0.55, 0.0, 0.15, 0.2), (0.15, 0.2, 0.15, 0.8), (0.15, 0.8, 0.55, 1.0), (0.55, 1.0, 0.9, 0.85)]
+        'D' => [(0.1, 0.0, 0.1, 1.0), (0.1, 0.0, 0.65, 0.0), (0.65, 0.0, 0.92, 0.28), (0.92, 0.28, 0.92, 0.72), (0.92, 0.72, 0.65, 1.0), (0.65, 1.0, 0.1, 1.0)]
+        'E' => [(0.15, 0.0, 0.15, 1.0), (0.15, 0.0, 0.9, 0.0), (0.15, 0.5, 0.78, 0.5), (0.15, 1.0, 0.9, 1.0)]
+        'F' => [(0.15, 0.0, 0.15, 1.0), (0.15, 0.0, 0.9, 0.0), (0.15, 0.5, 0.75, 0.5)]
+        'G' => [(0.9, 0.15, 0.5, 0.0), (0.5, 0.0, 0.12, 0.25), (0.12, 0.25, 0.12, 0.75), (0.12, 0.75, 0.5, 1.0), (0.5, 1.0, 0.9, 0.82), (0.9, 0.82, 0.9, 0.52), (0.9, 0.52, 0.52, 0.52)]
+        'H' => [(0.12, 0.0, 0.12, 1.0), (0.88, 0.0, 0.88, 1.0), (0.12, 0.5, 0.88, 0.5)]
+        'I' => [(0.5, 0.0, 0.5, 1.0), (0.25, 0.0, 0.75, 0.0), (0.25, 1.0, 0.75, 1.0)]
+        'J' => [(0.75, 0.0, 0.75, 0.78), (0.75, 0.78, 0.5, 1.0), (0.5, 1.0, 0.18, 0.85)]
+        'K' => [(0.15, 0.0, 0.15, 1.0), (0.88, 0.0, 0.18, 0.52), (0.35, 0.42, 0.9, 1.0)]
+        'L' => [(0.15, 0.0, 0.15, 1.0), (0.15, 1.0, 0.9, 1.0)]
+        'M' => [(0.1, 1.0, 0.1, 0.0), (0.1, 0.0, 0.5, 0.55), (0.5, 0.55, 0.9, 0.0), (0.9, 0.0, 0.9, 1.0)]
+        'N' => [(0.12, 1.0, 0.12, 0.0), (0.12, 0.0, 0.88, 1.0), (0.88, 1.0, 0.88, 0.0)]
+        'O' | '0' => [(0.5, 0.0, 0.88, 0.22), (0.88, 0.22, 0.88, 0.78), (0.88, 0.78, 0.5, 1.0), (0.5, 1.0, 0.12, 0.78), (0.12, 0.78, 0.12, 0.22), (0.12, 0.22, 0.5, 0.0)]
+        'P' => [(0.15, 0.0, 0.15, 1.0), (0.15, 0.0, 0.75, 0.0), (0.75, 0.0, 0.9, 0.25), (0.9, 0.25, 0.75, 0.52), (0.75, 0.52, 0.15, 0.52)]
+        'Q' => [(0.5, 0.0, 0.88, 0.22), (0.88, 0.22, 0.88, 0.78), (0.88, 0.78, 0.5, 1.0), (0.5, 1.0, 0.12, 0.78), (0.12, 0.78, 0.12, 0.22), (0.12, 0.22, 0.5, 0.0), (0.6, 0.72, 0.95, 1.05)]
+        'R' => [(0.15, 0.0, 0.15, 1.0), (0.15, 0.0, 0.75, 0.0), (0.75, 0.0, 0.9, 0.25), (0.9, 0.25, 0.75, 0.52), (0.75, 0.52, 0.15, 0.52), (0.55, 0.52, 0.92, 1.0)]
+        'S' => [(0.88, 0.16, 0.55, 0.0), (0.55, 0.0, 0.15, 0.16), (0.15, 0.16, 0.15, 0.38), (0.15, 0.38, 0.85, 0.62), (0.85, 0.62, 0.85, 0.84), (0.85, 0.84, 0.45, 1.0), (0.45, 1.0, 0.12, 0.84)]
+        'T' => [(0.08, 0.0, 0.92, 0.0), (0.5, 0.0, 0.5, 1.0)]
+        'U' => [(0.14, 0.0, 0.14, 0.76), (0.14, 0.76, 0.5, 1.0), (0.5, 1.0, 0.86, 0.76), (0.86, 0.76, 0.86, 0.0)]
+        'V' => [(0.1, 0.0, 0.5, 1.0), (0.5, 1.0, 0.9, 0.0)]
+        'W' => [(0.05, 0.0, 0.26, 1.0), (0.26, 1.0, 0.5, 0.42), (0.5, 0.42, 0.74, 1.0), (0.74, 1.0, 0.95, 0.0)]
+        'X' => [(0.12, 0.0, 0.88, 1.0), (0.88, 0.0, 0.12, 1.0)]
+        'Y' => [(0.12, 0.0, 0.5, 0.52), (0.88, 0.0, 0.5, 0.52), (0.5, 0.52, 0.5, 1.0)]
+        'Z' => [(0.12, 0.0, 0.88, 0.0), (0.88, 0.0, 0.12, 1.0), (0.12, 1.0, 0.88, 1.0)]
+        '1' => [(0.3, 0.18, 0.55, 0.0), (0.55, 0.0, 0.55, 1.0), (0.25, 1.0, 0.82, 1.0)]
+        '2' => [(0.15, 0.2, 0.5, 0.0), (0.5, 0.0, 0.85, 0.22), (0.85, 0.22, 0.15, 1.0), (0.15, 1.0, 0.88, 1.0)]
+        '3' => [(0.15, 0.12, 0.55, 0.0), (0.55, 0.0, 0.86, 0.24), (0.86, 0.24, 0.45, 0.5), (0.45, 0.5, 0.88, 0.76), (0.88, 0.76, 0.5, 1.0), (0.5, 1.0, 0.15, 0.86)]
+        '4' => [(0.72, 1.0, 0.72, 0.0), (0.72, 0.0, 0.12, 0.68), (0.12, 0.68, 0.9, 0.68)]
+        '5' => [(0.85, 0.0, 0.2, 0.0), (0.2, 0.0, 0.18, 0.46), (0.18, 0.46, 0.65, 0.46), (0.65, 0.46, 0.88, 0.72), (0.88, 0.72, 0.5, 1.0), (0.5, 1.0, 0.15, 0.86)]
+        '-' => [(0.18, 0.52, 0.82, 0.52)]
+        '.' => [(0.45, 0.92, 0.55, 0.92)]
+        _ => []
+    }
+}
+
+/// Convert a text string into a vector path of stroked glyph outlines for fallback rasterization.
+pub fn text_to_path(x: f64, y: f64, content: str, font_size: f64, align: vec_doc.TextAlign) -> vec_geom.Path {
+    let p = vec_geom.Path.new()
+    let bs = std.bytes.of_str(content)
+    let adv = font_size * 0.68
+    let total_w = bs.len().to_f64() * adv
+    let start_x = match align {
+        .Start => x
+        .Center => x - total_w * 0.5
+        .End => x - total_w
+    }
+    let top_y = y - font_size * 0.8
+    let gw = font_size * 0.54
+    let gh = font_size * 0.8
+    for i in 0..bs.len() {
+        let ox = start_x + i.to_f64() * adv
+        for (x0, y0, x1, y1) in glyph_strokes(bs[i]) {
+            p.move_to(ox + x0 * gw, top_y + y0 * gh)
+            p.line_to(ox + x1 * gw, top_y + y1 * gh)
+        }
+    }
+    p
+}

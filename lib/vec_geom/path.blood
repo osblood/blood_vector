@@ -1,0 +1,462 @@
+/// Bezier paths, primitive generators, adaptive flattening, bounds, and hit testing.
+namespace vec_geom
+
+/// Kappa constant for circular quarter-arc cubic Bezier approximation: 4*(sqrt(2)-1)/3.
+pub const KAPPA: f64 = 0.5522847498307936
+
+/// A single path drawing command.
+@derive(Copy, std.Json)
+pub enum Seg {
+    Move { to: Pt }
+    Line { to: Pt }
+    Quad { c: Pt, to: Pt }
+    Cubic { c1: Pt, c2: Pt, to: Pt }
+    Close
+}
+
+/// A flattened polyline produced from a subpath.
+@derive(std.Json)
+pub struct Polyline {
+    pub pts: Vec<Pt> = []
+    pub closed: bool = false
+}
+
+/// A vector path made of one or more subpaths.
+@derive(std.Json)
+pub struct Path {
+    pub segs: Vec<Seg> = []
+}
+
+pub fn Path.new() -> Path { Path {} }
+pub fn Path.is_empty(p: Path) -> bool { p.segs.is_empty() }
+pub fn Path.len(p: Path) -> u64 { p.segs.len() }
+
+pub fn Path.move_to(mut p: Path, x: f64, y: f64) { p.segs.push(.Move { to: Pt.new(x, y) }) }
+pub fn Path.line_to(mut p: Path, x: f64, y: f64) { p.segs.push(.Line { to: Pt.new(x, y) }) }
+pub fn Path.quad_to(mut p: Path, cx: f64, cy: f64, x: f64, y: f64) {
+    p.segs.push(.Quad { c: Pt.new(cx, cy), to: Pt.new(x, y) })
+}
+pub fn Path.cubic_to(mut p: Path, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) {
+    p.segs.push(.Cubic { c1: Pt.new(c1x, c1y), c2: Pt.new(c2x, c2y), to: Pt.new(x, y) })
+}
+pub fn Path.close(mut p: Path) { p.segs.push(.Close) }
+
+pub fn Path.append(mut p: Path, other: Path) {
+    for s in other.segs { p.segs.push(s) }
+}
+
+pub fn Path.transform(p: Path, m: Affine) -> Path {
+    if m.is_identity() { return p.clone() }
+    let out = Path.new()
+    for s in p.segs {
+        match s {
+            .Move { to } => out.segs.push(.Move { to: m.apply(to) })
+            .Line { to } => out.segs.push(.Line { to: m.apply(to) })
+            .Quad { c, to } => out.segs.push(.Quad { c: m.apply(c), to: m.apply(to) })
+            .Cubic { c1, c2, to } => out.segs.push(.Cubic { c1: m.apply(c1), c2: m.apply(c2), to: m.apply(to) })
+            .Close => out.segs.push(.Close)
+        }
+    }
+    out
+}
+
+/// Generate a rectangle path, optionally with rounded corners (`rx`, `ry`).
+pub fn Path.rect(x: f64, y: f64, w: f64, h: f64, rx: f64 = 0.0, ry: f64 = 0.0) -> Path {
+    let p = Path.new()
+    if w <= 0.0 || h <= 0.0 { return p }
+    let crx = std.f64.clamp(rx, 0.0, w * 0.5)
+    let cry = std.f64.clamp(if ry <= 0.0 { crx } else { ry }, 0.0, h * 0.5)
+    if crx <= 1.0e-6 || cry <= 1.0e-6 {
+        p.move_to(x, y)
+        p.line_to(x + w, y)
+        p.line_to(x + w, y + h)
+        p.line_to(x, y + h)
+        p.close()
+        return p
+    }
+    let kx = crx * KAPPA
+    let ky = cry * KAPPA
+    p.move_to(x + crx, y)
+    p.line_to(x + w - crx, y)
+    p.cubic_to(x + w - crx + kx, y, x + w, y + cry - ky, x + w, y + cry)
+    p.line_to(x + w, y + h - cry)
+    p.cubic_to(x + w, y + h - cry + ky, x + w - crx + kx, y + h, x + w - crx, y + h)
+    p.line_to(x + crx, y + h)
+    p.cubic_to(x + crx - kx, y + h, x, y + h - cry + ky, x, y + h - cry)
+    p.line_to(x, y + cry)
+    p.cubic_to(x, y + cry - ky, x + crx - kx, y, x + crx, y)
+    p.close()
+    p
+}
+
+/// Generate an ellipse path using 4 cubic Bezier segments.
+pub fn Path.ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> Path {
+    let p = Path.new()
+    if rx <= 0.0 || ry <= 0.0 { return p }
+    let kx = rx * KAPPA
+    let ky = ry * KAPPA
+    p.move_to(cx + rx, cy)
+    p.cubic_to(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
+    p.cubic_to(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
+    p.cubic_to(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
+    p.cubic_to(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+    p.close()
+    p
+}
+
+pub fn Path.circle(cx: f64, cy: f64, r: f64) -> Path { Path.ellipse(cx, cy, r, r) }
+
+/// Generate a regular polygon with `sides >= 3`.
+pub fn Path.polygon(cx: f64, cy: f64, radius: f64, sides: u64, rotation_deg: f64 = -90.0) -> Path {
+    let p = Path.new()
+    let n = if sides < 3 { 3u64 } else { sides }
+    if radius <= 0.0 { return p }
+    let base = rotation_deg * std.f64.PI / 180.0
+    for i in 0..n {
+        let ang = base + std.f64.TAU * i.to_f64() / n.to_f64()
+        let x = cx + radius * std.f64.cos(ang)
+        let y = cy + radius * std.f64.sin(ang)
+        if i == 0 { p.move_to(x, y) } else { p.line_to(x, y) }
+    }
+    p.close()
+    p
+}
+
+/// Generate a star polygon alternating between `outer_r` and `inner_r`.
+pub fn Path.star(cx: f64, cy: f64, outer_r: f64, inner_r: f64, points: u64, rotation_deg: f64 = -90.0) -> Path {
+    let p = Path.new()
+    let n = if points < 3 { 3u64 } else { points }
+    if outer_r <= 0.0 { return p }
+    let total = n * 2
+    let base = rotation_deg * std.f64.PI / 180.0
+    for i in 0..total {
+        let ang = base + std.f64.TAU * i.to_f64() / total.to_f64()
+        let r = if i % 2 == 0 { outer_r } else { inner_r }
+        let x = cx + r * std.f64.cos(ang)
+        let y = cy + r * std.f64.sin(ang)
+        if i == 0 { p.move_to(x, y) } else { p.line_to(x, y) }
+    }
+    p.close()
+    p
+}
+
+/// Generate a single open line segment.
+pub fn Path.line_seg(x1: f64, y1: f64, x2: f64, y2: f64) -> Path {
+    let p = Path.new()
+    p.move_to(x1, y1)
+    p.line_to(x2, y2)
+    p
+}
+
+/// Build a path from a polyline.
+pub fn Path.from_polyline(poly: Polyline) -> Path {
+    let p = Path.new()
+    if poly.pts.is_empty() { return p }
+    p.move_to(poly.pts[0].x, poly.pts[0].y)
+    for i in 1..poly.pts.len() { p.line_to(poly.pts[i].x, poly.pts[i].y) }
+    if poly.closed { p.close() }
+    p
+}
+
+/// Evaluate quadratic Bezier at parameter `t in [0, 1]`.
+pub fn eval_quad(p0: Pt, p1: Pt, p2: Pt, t: f64) -> Pt {
+    let u = 1.0 - t
+    Pt {
+        x: u * u * p0.x + 2.0 * u * t * p1.x + t * t * p2.x
+        y: u * u * p0.y + 2.0 * u * t * p1.y + t * t * p2.y
+    }
+}
+
+/// Evaluate cubic Bezier at parameter `t in [0, 1]`.
+pub fn eval_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: f64) -> Pt {
+    let u = 1.0 - t
+    let uu = u * u
+    let tt = t * t
+    Pt {
+        x: uu * u * p0.x + 3.0 * uu * t * p1.x + 3.0 * u * tt * p2.x + tt * t * p3.x
+        y: uu * u * p0.y + 3.0 * uu * t * p1.y + 3.0 * u * tt * p2.y + tt * t * p3.y
+    }
+}
+
+/// Split a cubic Bezier at `t` using de Casteljau's algorithm into two cubics.
+pub fn split_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: f64) -> ((Pt, Pt, Pt, Pt), (Pt, Pt, Pt, Pt)) {
+    let q0 = p0.lerp(p1, t)
+    let q1 = p1.lerp(p2, t)
+    let q2 = p2.lerp(p3, t)
+    let r0 = q0.lerp(q1, t)
+    let r1 = q1.lerp(q2, t)
+    let mid = r0.lerp(r1, t)
+    ((p0, q0, r0, mid), (mid, r1, q2, p3))
+}
+
+/// Distance from point `p` to the infinite line through `a` and `b` (squared).
+priv fn point_line_dist_sq(p: Pt, a: Pt, b: Pt) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len_sq = dx * dx + dy * dy
+    if len_sq < 1.0e-12 { return p.dist_sq(a) }
+    let cross = (p.x - a.x) * dy - (p.y - a.y) * dx
+    (cross * cross) / len_sq
+}
+
+priv fn flatten_quad_rec(p0: Pt, p1: Pt, p2: Pt, tol_sq: f64, depth: u64, mut out: Vec<Pt>) {
+    if depth >= 12 || point_line_dist_sq(p1, p0, p2) <= tol_sq {
+        out.push(p2)
+        return
+    }
+    let q0 = p0.lerp(p1, 0.5)
+    let q1 = p1.lerp(p2, 0.5)
+    let mid = q0.lerp(q1, 0.5)
+    flatten_quad_rec(p0, q0, mid, tol_sq, depth + 1, mut out)
+    flatten_quad_rec(mid, q1, p2, tol_sq, depth + 1, mut out)
+}
+
+priv fn flatten_cubic_rec(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol_sq: f64, depth: u64, mut out: Vec<Pt>) {
+    let d1 = point_line_dist_sq(p1, p0, p3)
+    let d2 = point_line_dist_sq(p2, p0, p3)
+    if depth >= 12 || (d1 <= tol_sq && d2 <= tol_sq) {
+        out.push(p3)
+        return
+    }
+    let ((a0, a1, a2, a3), (b0, b1, b2, b3)) = split_cubic(p0, p1, p2, p3, 0.5)
+    flatten_cubic_rec(a0, a1, a2, a3, tol_sq, depth + 1, mut out)
+    flatten_cubic_rec(b0, b1, b2, b3, tol_sq, depth + 1, mut out)
+}
+
+/// Adaptively flatten all subpaths into polylines within geometric error `tolerance`.
+pub fn Path.flatten(p: Path, tolerance: f64 = 0.25) -> Vec<Polyline> {
+    let tol = std.f64.max(tolerance, 0.01)
+    let tol_sq = tol * tol
+    let result: Vec<Polyline> = []
+    let cur_pts: Vec<Pt> = []
+    let cur = Pt.zero()
+    let start = Pt.zero()
+    let has_cur = false
+    for seg in p.segs {
+        match seg {
+            .Move { to } => {
+                if !cur_pts.is_empty() {
+                    result.push(Polyline { pts: std.mem.replace(mut cur_pts, []), closed: false })
+                }
+                cur_pts.push(to)
+                cur = to
+                start = to
+                has_cur = true
+            }
+            .Line { to } => {
+                if !has_cur { cur_pts.push(to); start = to; has_cur = true }
+                else if !cur.approx_eq(to, 1.0e-9) { cur_pts.push(to) }
+                cur = to
+            }
+            .Quad { c, to } => {
+                if !has_cur { cur_pts.push(to); start = to; has_cur = true }
+                else { flatten_quad_rec(cur, c, to, tol_sq, 0, mut cur_pts) }
+                cur = to
+            }
+            .Cubic { c1, c2, to } => {
+                if !has_cur { cur_pts.push(to); start = to; has_cur = true }
+                else { flatten_cubic_rec(cur, c1, c2, to, tol_sq, 0, mut cur_pts) }
+                cur = to
+            }
+            .Close => {
+                if !cur_pts.is_empty() {
+                    // Drop duplicate closing point if identical to start
+                    if cur_pts.len() > 1 && cur_pts[cur_pts.len() - 1].approx_eq(start, 1.0e-9) {
+                        cur_pts = cur_pts.slice(0, cur_pts.len() - 1)
+                    }
+                    result.push(Polyline { pts: std.mem.replace(mut cur_pts, []), closed: true })
+                }
+                cur = start
+                has_cur = false
+            }
+        }
+    }
+    if !cur_pts.is_empty() {
+        result.push(Polyline { pts: cur_pts, closed: false })
+    }
+    result
+}
+
+/// Compute tight axis-aligned bounding box of a path via adaptive flattening.
+pub fn Path.bounds(p: Path) -> Rect {
+    let r = Rect.empty()
+    for poly in p.flatten(0.25) {
+        for pt in poly.pts { r = r.include(pt) }
+    }
+    r
+}
+
+/// Total arc length of a path.
+pub fn Path.length(p: Path, tolerance: f64 = 0.25) -> f64 {
+    let total = 0.0
+    for poly in p.flatten(tolerance) {
+        let n = poly.pts.len()
+        if n < 2 { continue }
+        for i in 1..n { total += poly.pts[i - 1].dist(poly.pts[i]) }
+        if poly.closed { total += poly.pts[n - 1].dist(poly.pts[0]) }
+    }
+    total
+}
+
+/// Signed shoelace area of a closed polyline (positive for clockwise in +Y-down screen space).
+pub fn polyline_signed_area(pts: [Pt]) -> f64 {
+    let n = pts.len
+    if n < 3 { return 0.0 }
+    let sum = 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        sum += a.x * b.y - b.x * a.y
+    }
+    sum * 0.5
+}
+
+/// Total signed area of a path.
+pub fn Path.signed_area(p: Path, tolerance: f64 = 0.25) -> f64 {
+    let area = 0.0
+    for poly in p.flatten(tolerance) {
+        if poly.pts.len() >= 3 { area += polyline_signed_area(poly.pts.view_of()) }
+    }
+    area
+}
+
+/// Shortest distance from point `p` to line segment `a -> b`.
+pub fn dist_to_segment(p: Pt, a: Pt, b: Pt) -> f64 {
+    let ab = b.sub(a)
+    let len_sq = ab.len_sq()
+    if len_sq < 1.0e-12 { return p.dist(a) }
+    let t = std.f64.clamp(p.sub(a).dot(ab) / len_sq, 0.0, 1.0)
+    let proj = Pt.new(a.x + ab.x * t, a.y + ab.y * t)
+    p.dist(proj)
+}
+
+/// Shortest distance from point `pt` to the boundary of path `p`.
+pub fn Path.distance_to_point(p: Path, pt: Pt, tolerance: f64 = 0.5) -> f64 {
+    let best = 1.0e30
+    for poly in p.flatten(tolerance) {
+        let n = poly.pts.len()
+        if n == 0 { continue }
+        if n == 1 {
+            best = std.f64.min(best, pt.dist(poly.pts[0]))
+            continue
+        }
+        for i in 1..n {
+            best = std.f64.min(best, dist_to_segment(pt, poly.pts[i - 1], poly.pts[i]))
+        }
+        if poly.closed {
+            best = std.f64.min(best, dist_to_segment(pt, poly.pts[n - 1], poly.pts[0]))
+        }
+    }
+    best
+}
+
+/// Winding number of point `pt` with respect to a list of flattened polylines.
+pub fn winding_number(polys: [Polyline], pt: Pt) -> i64 {
+    let wn: i64 = 0
+    for poly in polys {
+        let n = poly.pts.len()
+        if n < 2 { continue }
+        let edge_count = if poly.closed { n } else { n - 1 }
+        for i in 0..edge_count {
+            let a = poly.pts[i]
+            let b = poly.pts[(i + 1) % n]
+            if a.y <= pt.y {
+                if b.y > pt.y && (b.x - a.x) * (pt.y - a.y) - (pt.x - a.x) * (b.y - a.y) > 0.0 {
+                    wn += 1
+                }
+            } else {
+                if b.y <= pt.y && (b.x - a.x) * (pt.y - a.y) - (pt.x - a.x) * (b.y - a.y) < 0.0 {
+                    wn -= 1
+                }
+            }
+        }
+    }
+    wn
+}
+
+/// Test whether `pt` lies inside `p` under `even_odd` or non-zero winding rule.
+pub fn Path.contains_point(p: Path, pt: Pt, even_odd: bool = false) -> bool {
+    let polys = p.flatten(0.5)
+    let wn = winding_number(polys.view_of(), pt)
+    if even_odd { (wn % 2) != 0 } else { wn != 0 }
+}
+
+/// Hit-test a stroked path with given stroke width.
+pub fn Path.hit_stroke(p: Path, pt: Pt, stroke_width: f64) -> bool {
+    p.distance_to_point(pt, 0.5) <= std.f64.max(stroke_width * 0.5, 2.0)
+}
+
+@derive(Copy, Eq)
+pub struct ArcFlags {
+    pub large_arc: bool = false
+    pub sweep: bool = false
+}
+
+/// Append an SVG elliptical arc from `from` to `to` approximated as cubic Beziers.
+pub fn Path.arc_to(mut p: Path, from: Pt, rx_in: f64, ry_in: f64, x_rot_deg: f64, flags: ArcFlags, to: Pt) {
+    let large_arc = flags.large_arc
+    let sweep = flags.sweep
+    if from.approx_eq(to, 1.0e-9) { return }
+    let rx = std.f64.abs(rx_in)
+    let ry = std.f64.abs(ry_in)
+    if rx < 1.0e-9 || ry < 1.0e-9 {
+        p.line_to(to.x, to.y)
+        return
+    }
+    let phi = x_rot_deg * std.f64.PI / 180.0
+    let cos_p = std.f64.cos(phi)
+    let sin_p = std.f64.sin(phi)
+    let dx2 = (from.x - to.x) * 0.5
+    let dy2 = (from.y - to.y) * 0.5
+    let x1p = cos_p * dx2 + sin_p * dy2
+    let y1p = -sin_p * dx2 + cos_p * dy2
+    // Ensure radii are large enough
+    let lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lam > 1.0 {
+        let s = std.f64.sqrt(lam)
+        rx *= s
+        ry *= s
+    }
+    let rx2 = rx * rx
+    let ry2 = ry * ry
+    let x1p2 = x1p * x1p
+    let y1p2 = y1p * y1p
+    let num = std.f64.max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+    let den = rx2 * y1p2 + ry2 * x1p2
+    let coef = if den < 1.0e-12 { 0.0 } else { std.f64.sqrt(num / den) }
+    let sign = if large_arc == sweep { -1.0 } else { 1.0 }
+    let cxp = sign * coef * (rx * y1p / ry)
+    let cyp = sign * coef * (-ry * x1p / rx)
+    let cx = cos_p * cxp - sin_p * cyp + (from.x + to.x) * 0.5
+    let cy = sin_p * cxp + cos_p * cyp + (from.y + to.y) * 0.5
+    let ux = (x1p - cxp) / rx
+    let uy = (y1p - cyp) / ry
+    let vx = (-x1p - cxp) / rx
+    let vy = (-y1p - cyp) / ry
+    let t1 = std.f64.atan2(uy, ux)
+    let dt = std.f64.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    if !sweep && dt > 0.0 { dt -= std.f64.TAU }
+    if sweep && dt < 0.0 { dt += std.f64.TAU }
+    let segs = std.f64.max(1.0, std.f64.ceil(std.f64.abs(dt) / (std.f64.PI * 0.5))).to_u64()
+    let step = dt / segs.to_f64()
+    let alpha = std.f64.sin(step) * (std.f64.sqrt(4.0 + 3.0 * std.f64.tan(step * 0.5) * std.f64.tan(step * 0.5)) - 1.0) / 3.0
+    for i in 0..segs {
+        let a0 = t1 + step * i.to_f64()
+        let a1 = a0 + step
+        let ca0 = std.f64.cos(a0)
+        let sa0 = std.f64.sin(a0)
+        let ca1 = std.f64.cos(a1)
+        let sa1 = std.f64.sin(a1)
+        let e1x = ca0 - alpha * sa0
+        let e1y = sa0 + alpha * ca0
+        let e2x = ca1 + alpha * sa1
+        let e2y = sa1 - alpha * ca1
+        let c1x = cx + cos_p * rx * e1x - sin_p * ry * e1y
+        let c1y = cy + sin_p * rx * e1x + cos_p * ry * e1y
+        let c2x = cx + cos_p * rx * e2x - sin_p * ry * e2y
+        let c2y = cy + sin_p * rx * e2x + cos_p * ry * e2y
+        let ex = if i + 1 == segs { to.x } else { cx + cos_p * rx * ca1 - sin_p * ry * sa1 }
+        let ey = if i + 1 == segs { to.y } else { cy + sin_p * rx * ca1 + cos_p * ry * sa1 }
+        p.cubic_to(c1x, c1y, c2x, c2y, ex, ey)
+    }
+}

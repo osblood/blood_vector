@@ -1,0 +1,5 @@
+/// 2D vector geometry, affine transforms, cubic/quadratic Beziers, flattening, hit testing, path booleans, and SVG path data.
+Package {
+    name: "vec_geom"
+    deps: []
+}

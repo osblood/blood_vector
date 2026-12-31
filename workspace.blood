@@ -1,0 +1,22 @@
+Workspace {
+    toolchain: "0.0.28"
+    members: [
+        "app",
+        // Own libraries (tracked in git, named in lib.own).
+        "lib/vec_geom",
+        "lib/vec_doc",
+        "lib/vec_render",
+        "lib/vec_io",
+        "lib/vec_engine",
+        // Shared libraries mirrored by `make libs` from ../blood_lib and ../poraui.
+        "lib/rpcbin",
+        "lib/command_line",
+        "lib/ui_debug_api",
+        "lib/ui_debug",
+        "lib/poraui_core",
+        "lib/poraui_theme",
+        "lib/poraui",
+        "lib/poraui_scene",
+        "lib/poraui_capture",
+    ]
+}

@@ -1,0 +1,215 @@
+/// SVG path data (`d` attribute) parser and serializer.
+namespace vec_geom
+
+/// Serialize a path to an SVG `d` attribute string.
+pub fn Path.to_svg_d(p: Path, decimals: u64 = 3) -> str {
+    let out = std.bytes.Bytes.new()
+    let first = true
+    for seg in p.segs {
+        if !first { out.push_byte(' ') }
+        first = false
+        match seg {
+            .Move { to } => out.push_str("M${fmt_num(to.x, decimals)} ${fmt_num(to.y, decimals)}")
+            .Line { to } => out.push_str("L${fmt_num(to.x, decimals)} ${fmt_num(to.y, decimals)}")
+            .Quad { c, to } => out.push_str("Q${fmt_num(c.x, decimals)} ${fmt_num(c.y, decimals)} ${fmt_num(to.x, decimals)} ${fmt_num(to.y, decimals)}")
+            .Cubic { c1, c2, to } => out.push_str("C${fmt_num(c1.x, decimals)} ${fmt_num(c1.y, decimals)} ${fmt_num(c2.x, decimals)} ${fmt_num(c2.y, decimals)} ${fmt_num(to.x, decimals)} ${fmt_num(to.y, decimals)}")
+            .Close => out.push_byte('Z')
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_ws_or_comma(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == ','
+}
+
+priv fn is_cmd_letter(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+priv fn skip_sep(src: [u8], mut at: u64) {
+    while at < src.len && is_ws_or_comma(src[at]) { at += 1 }
+}
+
+priv fn next_number(src: [u8], mut at: u64) -> Option<f64> {
+    skip_sep(src, mut at)
+    if at >= src.len { return .None }
+    let start = at
+    if src[at] == '+' || src[at] == '-' { at += 1 }
+    let digits = false
+    while at < src.len && src[at] >= '0' && src[at] <= '9' { digits = true; at += 1 }
+    if at < src.len && src[at] == '.' {
+        at += 1
+        while at < src.len && src[at] >= '0' && src[at] <= '9' { digits = true; at += 1 }
+    }
+    if !digits { at = start; return .None }
+    if at < src.len && (src[at] == 'e' || src[at] == 'E') {
+        let save = at
+        at += 1
+        if at < src.len && (src[at] == '+' || src[at] == '-') { at += 1 }
+        let exp_d = false
+        while at < src.len && src[at] >= '0' && src[at] <= '9' { exp_d = true; at += 1 }
+        if !exp_d { at = save }
+    }
+    let v = try std.num.parse_f64_bytes(src[start..at])
+    if v is .Ok(x) { .Some(x) } else { .None }
+}
+
+priv fn next_flag(src: [u8], mut at: u64) -> Option<bool> {
+    skip_sep(src, mut at)
+    if at >= src.len { return .None }
+    if src[at] == '0' { at += 1; return .Some(false) }
+    if src[at] == '1' { at += 1; return .Some(true) }
+    .None
+}
+
+/// Parse an SVG path `d` attribute string supporting M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z.
+pub fn Path.parse_svg_d(d: str) -> Path {
+    let p = Path.new()
+    let bytes = std.bytes.of_str(d)
+    let src = bytes.view_of()
+    let at: u64 = 0
+    let cmd: u8 = 0
+    let cur = Pt.zero()
+    let start = Pt.zero()
+    let last_ctrl = Pt.zero()
+    let prev_cmd: u8 = 0
+    while at < src.len {
+        skip_sep(src, mut at)
+        if at >= src.len { break }
+        if is_cmd_letter(src[at]) {
+            cmd = src[at]
+            at += 1
+        } else if cmd == 0 {
+            break
+        }
+        if cmd == 'Z' || cmd == 'z' {
+            p.close()
+            cur = start
+            last_ctrl = cur
+            prev_cmd = cmd
+            cmd = 0
+            continue
+        }
+        if cmd == 'M' || cmd == 'm' {
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let to = if cmd == 'm' { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.move_to(to.x, to.y)
+            cur = to
+            start = to
+            last_ctrl = cur
+            prev_cmd = cmd
+            // Subsequent pairs after M/m are implicit L/l
+            cmd = if cmd == 'm' { 'l' } else { 'L' }
+            continue
+        }
+        if cmd == 'L' || cmd == 'l' {
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let to = if cmd == 'l' { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.line_to(to.x, to.y)
+            cur = to
+            last_ctrl = cur
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'H' || cmd == 'h' {
+            let .Some(x) = next_number(src, mut at) else { break }
+            let nx = if cmd == 'h' { cur.x + x } else { x }
+            p.line_to(nx, cur.y)
+            cur = Pt.new(nx, cur.y)
+            last_ctrl = cur
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'V' || cmd == 'v' {
+            let .Some(y) = next_number(src, mut at) else { break }
+            let ny = if cmd == 'v' { cur.y + y } else { y }
+            p.line_to(cur.x, ny)
+            cur = Pt.new(cur.x, ny)
+            last_ctrl = cur
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'C' || cmd == 'c' {
+            let .Some(x1) = next_number(src, mut at) else { break }
+            let .Some(y1) = next_number(src, mut at) else { break }
+            let .Some(x2) = next_number(src, mut at) else { break }
+            let .Some(y2) = next_number(src, mut at) else { break }
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let rel = cmd == 'c'
+            let c1 = if rel { Pt.new(cur.x + x1, cur.y + y1) } else { Pt.new(x1, y1) }
+            let c2 = if rel { Pt.new(cur.x + x2, cur.y + y2) } else { Pt.new(x2, y2) }
+            let to = if rel { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.cubic_to(c1.x, c1.y, c2.x, c2.y, to.x, to.y)
+            last_ctrl = c2
+            cur = to
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'S' || cmd == 's' {
+            let .Some(x2) = next_number(src, mut at) else { break }
+            let .Some(y2) = next_number(src, mut at) else { break }
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let rel = cmd == 's'
+            let c1 = if prev_cmd == 'C' || prev_cmd == 'c' || prev_cmd == 'S' || prev_cmd == 's' {
+                Pt.new(2.0 * cur.x - last_ctrl.x, 2.0 * cur.y - last_ctrl.y)
+            } else { cur }
+            let c2 = if rel { Pt.new(cur.x + x2, cur.y + y2) } else { Pt.new(x2, y2) }
+            let to = if rel { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.cubic_to(c1.x, c1.y, c2.x, c2.y, to.x, to.y)
+            last_ctrl = c2
+            cur = to
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'Q' || cmd == 'q' {
+            let .Some(x1) = next_number(src, mut at) else { break }
+            let .Some(y1) = next_number(src, mut at) else { break }
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let rel = cmd == 'q'
+            let c = if rel { Pt.new(cur.x + x1, cur.y + y1) } else { Pt.new(x1, y1) }
+            let to = if rel { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.quad_to(c.x, c.y, to.x, to.y)
+            last_ctrl = c
+            cur = to
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'T' || cmd == 't' {
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let rel = cmd == 't'
+            let c = if prev_cmd == 'Q' || prev_cmd == 'q' || prev_cmd == 'T' || prev_cmd == 't' {
+                Pt.new(2.0 * cur.x - last_ctrl.x, 2.0 * cur.y - last_ctrl.y)
+            } else { cur }
+            let to = if rel { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.quad_to(c.x, c.y, to.x, to.y)
+            last_ctrl = c
+            cur = to
+            prev_cmd = cmd
+            continue
+        }
+        if cmd == 'A' || cmd == 'a' {
+            let .Some(rx) = next_number(src, mut at) else { break }
+            let .Some(ry) = next_number(src, mut at) else { break }
+            let .Some(rot) = next_number(src, mut at) else { break }
+            let .Some(large) = next_flag(src, mut at) else { break }
+            let .Some(sweep) = next_flag(src, mut at) else { break }
+            let .Some(x) = next_number(src, mut at) else { break }
+            let .Some(y) = next_number(src, mut at) else { break }
+            let to = if cmd == 'a' { Pt.new(cur.x + x, cur.y + y) } else { Pt.new(x, y) }
+            p.arc_to(cur, rx, ry, rot, ArcFlags { large_arc: large, sweep }, to)
+            cur = to
+            last_ctrl = cur
+            prev_cmd = cmd
+            continue
+        }
+        break
+    }
+    p
+}

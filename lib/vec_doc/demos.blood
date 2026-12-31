@@ -1,0 +1,136 @@
+/// Built-in sample documents inspired by VectorCraft's showcase pieces (Dusk Poster and Pathfinder Shapes).
+namespace vec_doc
+
+/// Dusk Poster: sunset gradient sky, glowing radial sun, stars, layered Bezier mountains, lake reflection, pine silhouettes.
+pub fn Document.demo_poster() -> Document {
+    let d = Document.new("Dusk Poster", 600.0, 480.0)
+    d.layers = [
+        Layer { id: 1, name: "Sky & Sun", color_hex: "#f59e0b" }
+        Layer { id: 2, name: "Mountains & Lake", color_hex: "#8b5cf6" }
+        Layer { id: 3, name: "Foreground & Type", color_hex: "#10b981" }
+    ]
+    d.active_layer = 1
+
+    // Sky gradient backdrop
+    let sky_grad = LinearGrad {
+        x1: 300.0, y1: 480.0, x2: 300.0, y2: 0.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(255, 179, 71) }
+            GradStop { offset: 0.42, color: Color.rgb(255, 94, 98) }
+            GradStop { offset: 0.74, color: Color.rgb(123, 45, 142) }
+            GradStop { offset: 1.0, color: Color.rgb(31, 17, 71) }
+        ]
+    }
+    let _ = d.add_item("Sky", .Rect { x: 0.0, y: 0.0, w: 600.0, h: 480.0 }, Style { fill: .Linear { grad: sky_grad } })
+
+    // Twinkling stars
+    let star_coords: [(f64, f64, f64); 8] = [
+        (82.0, 46.0, 6.0), (168.0, 74.0, 5.0), (264.0, 38.0, 7.0), (392.0, 44.0, 6.5),
+        (488.0, 68.0, 7.5), (528.0, 118.0, 5.0), (124.0, 134.0, 4.5), (438.0, 146.0, 5.5),
+    ]
+    for i in 0..star_coords.len() {
+        let (sx, sy, sr) = star_coords[i]
+        let _ = d.add_item("Star ${i + 1}", .Star { cx: sx, cy: sy, outer_r: sr, inner_r: sr * 0.32, points: 4 }, Style.filled(Color.rgb(255, 246, 224)))
+    }
+
+    // Glowing radial sun
+    let sun_grad = RadialGrad {
+        cx: 300.0, cy: 255.0, r: 78.0, fx: 300.0, fy: 255.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(255, 251, 224) }
+            GradStop { offset: 0.58, color: Color.rgb(255, 211, 110) }
+            GradStop { offset: 1.0, color: Color.rgb(255, 154, 60) }
+        ]
+    }
+    let _ = d.add_item("Sun", .Ellipse { cx: 300.0, cy: 255.0, rx: 76.0, ry: 76.0 }, Style { fill: .Radial { grad: sun_grad } })
+
+    // Layer 2: Mountains & Lake
+    d.active_layer = 2
+    let far = vec_geom.Path.parse_svg_d("M0 300 C85 242 148 232 212 260 C272 212 332 204 394 244 C456 218 528 230 600 274 L600 480 L0 480 Z")
+    let _ = d.add_item("Far Range", .Path { path: far }, Style { fill: .Solid { color: Color.rgb(142, 59, 142) }, opacity: 0.88 })
+
+    let mid = vec_geom.Path.parse_svg_d("M0 342 C68 300 132 290 198 318 C264 268 338 264 416 308 C478 286 544 294 600 322 L600 480 L0 480 Z")
+    let _ = d.add_item("Mid Range", .Path { path: mid }, Style.filled(Color.rgb(91, 35, 114)))
+
+    let near = vec_geom.Path.parse_svg_d("M0 378 C95 344 178 352 266 372 C348 346 442 340 600 364 L600 480 L0 480 Z")
+    let _ = d.add_item("Near Hills", .Path { path: near }, Style.filled(Color.rgb(42, 20, 80)))
+
+    let lake_grad = LinearGrad {
+        x1: 300.0, y1: 480.0, x2: 300.0, y2: 398.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(18, 8, 43) }
+            GradStop { offset: 1.0, color: Color.rgb(58, 29, 92) }
+        ]
+    }
+    let _ = d.add_item("Lake", .Rect { x: 0.0, y: 398.0, w: 600.0, h: 82.0 }, Style { fill: .Linear { grad: lake_grad } })
+
+    // Sun shimmer reflections on lake
+    let _ = d.add_item("Shimmer 1", .Rect { x: 236.0, y: 412.0, w: 128.0, h: 4.0, rx: 2.0, ry: 2.0 }, Style { fill: .Solid { color: Color.rgb(255, 207, 112) }, opacity: 0.8 })
+    let _ = d.add_item("Shimmer 2", .Rect { x: 254.0, y: 426.0, w: 92.0, h: 4.0, rx: 2.0, ry: 2.0 }, Style { fill: .Solid { color: Color.rgb(255, 207, 112) }, opacity: 0.6 })
+    let _ = d.add_item("Shimmer 3", .Rect { x: 274.0, y: 440.0, w: 52.0, h: 3.5, rx: 1.75, ry: 1.75 }, Style { fill: .Solid { color: Color.rgb(255, 207, 112) }, opacity: 0.42 })
+
+    // Layer 3: Pine silhouettes & title
+    d.active_layer = 3
+    let pines: [(f64, f64, f64); 6] = [
+        (42.0, 386.0, 26.0), (78.0, 386.0, 34.0), (112.0, 386.0, 22.0),
+        (488.0, 382.0, 28.0), (526.0, 382.0, 38.0), (562.0, 382.0, 24.0),
+    ]
+    for i in 0..pines.len() {
+        let (px, py, ph) = pines[i]
+        let p = vec_geom.Path.new()
+        p.move_to(px, py - ph * 1.9)
+        p.line_to(px + ph * 0.55, py)
+        p.line_to(px - ph * 0.55, py)
+        p.close()
+        let _ = d.add_item("Pine ${i + 1}", .Path { path: p }, Style.filled(Color.rgb(20, 10, 46)))
+    }
+    let _ = d.add_item("Title", .Text { x: 48.0, y: 112.0, content: "DUSK", font_size: 52.0, bold: true }, Style.filled(Color.rgb(255, 246, 224)))
+    d
+}
+
+/// Shapes & Pathfinder showcase document: rounded rect, gradient circle, star, hexagon, dashed stroke, boolean crescent.
+pub fn Document.demo_shapes() -> Document {
+    let d = Document.new("Vector Shapes Showcase", 640.0, 480.0)
+    d.artboards[0].background = Color.rgb(250, 246, 240)
+    d.layers = [
+        Layer { id: 1, name: "Backdrop", color_hex: "#f59e0b" }
+        Layer { id: 2, name: "Artwork", color_hex: "#e8573f" }
+    ]
+    d.active_layer = 1
+    let _ = d.add_item("Card Frame", .Rect { x: 32.0, y: 32.0, w: 576.0, h: 416.0, rx: 24.0, ry: 24.0 }, Style.fill_and_stroke(Color.rgb(255, 255, 255), Color.rgb(226, 232, 240), 2.0))
+
+    d.active_layer = 2
+    // Pathfinder crescent moon (Circle A - Circle B)
+    let moon_a = vec_geom.Path.circle(170.0, 220.0, 88.0)
+    let moon_b = vec_geom.Path.circle(210.0, 196.0, 74.0)
+    let crescent = vec_geom.path_boolean(moon_a, moon_b, .Subtract, 0.4)
+    let crescent_grad = LinearGrad {
+        x1: 80.0, y1: 130.0, x2: 240.0, y2: 310.0, user_space: true
+        stops: [
+            GradStop { offset: 0.0, color: Color.rgb(124, 58, 237) }
+            GradStop { offset: 1.0, color: Color.rgb(236, 72, 153) }
+        ]
+    }
+    let _ = d.add_item("Crescent Moon", .Path { path: crescent }, Style {
+        fill: .Linear { grad: crescent_grad }
+        stroke: .Some(Stroke.solid(Color.rgb(76, 29, 149), 2.5))
+    })
+
+    // Teal Hexagon
+    let _ = d.add_item("Hexagon Badge", .Polygon { cx: 430.0, cy: 170.0, radius: 72.0, sides: 6 }, Style.fill_and_stroke(Color.rgb(20, 184, 166), Color.rgb(15, 118, 110), 3.0))
+
+    // VectorCraft Coral Star
+    let _ = d.add_item("Accent Star", .Star { cx: 310.0, cy: 330.0, outer_r: 68.0, inner_r: 28.0, points: 5 }, Style.fill_and_stroke(Color.rgb(232, 87, 63), Color.rgb(154, 52, 18), 2.5))
+
+    // Dashed Cubic Bezier Ribbon
+    let wave = vec_geom.Path.parse_svg_d("M390 340 C435 260 495 405 555 315")
+    let dashed = Stroke {
+        paint: .Solid { color: Color.rgb(59, 130, 246) }
+        width: 6.0
+        cap: .Round
+        join: .Round
+        dash: [14.0, 10.0]
+    }
+    let _ = d.add_item("Bezier Wave", .Path { path: wave }, Style { fill: .None, stroke: .Some(dashed) })
+    d
+}

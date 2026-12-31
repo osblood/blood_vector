@@ -1,0 +1,286 @@
+/// Path boolean operations (Union, Subtract, Intersect, Exclude) and polygon offsetting.
+namespace vec_geom
+
+@derive(Copy, Eq, std.Json)
+pub enum BoolOp { Union, Subtract, Intersect, Exclude }
+
+/// Clip a subject polygon against a single half-plane `a -> b` (keeping left/right side per `keep_ccw`).
+priv fn clip_half_plane(poly: [Pt], a: Pt, b: Pt, keep_positive: bool) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    let n = poly.len
+    if n == 0 { return out }
+    let ex = b.x - a.x
+    let ey = b.y - a.y
+    for i in 0..n {
+        let cur = poly[i]
+        let prev = poly[(i + n - 1) % n]
+        let c_val = ex * (cur.y - a.y) - ey * (cur.x - a.x)
+        let p_val = ex * (prev.y - a.y) - ey * (prev.x - a.x)
+        let c_in = if keep_positive { c_val >= -1.0e-9 } else { c_val <= 1.0e-9 }
+        let p_in = if keep_positive { p_val >= -1.0e-9 } else { p_val <= 1.0e-9 }
+        if c_in != p_in {
+            let denom = p_val - c_val
+            if std.f64.abs(denom) > 1.0e-12 {
+                let t = p_val / denom
+                out.push(prev.lerp(cur, t))
+            }
+        }
+        if c_in { out.push(cur) }
+    }
+    out
+}
+
+/// Test if a simple polygon is convex.
+priv fn is_convex(pts: [Pt]) -> bool {
+    let n = pts.len
+    if n < 3 { return false }
+    let sign: f64 = 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        let c = pts[(i + 2) % n]
+        let cr = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+        if std.f64.abs(cr) > 1.0e-9 {
+            if sign == 0.0 { sign = cr }
+            else if sign * cr < 0.0 { return false }
+        }
+    }
+    sign != 0.0
+}
+
+/// Segment-segment intersection parameter `t in (0, 1)` on `a0->a1` and `u in (0, 1)` on `b0->b1`.
+priv fn seg_intersect(a0: Pt, a1: Pt, b0: Pt, b1: Pt) -> Option<(f64, Pt)> {
+    let r = a1.sub(a0)
+    let s = b1.sub(b0)
+    let denom = r.cross(s)
+    if std.f64.abs(denom) < 1.0e-10 { return .None }
+    let qp = b0.sub(a0)
+    let t = qp.cross(s) / denom
+    let u = qp.cross(r) / denom
+    if t > 1.0e-7 && t < 1.0 - 1.0e-7 && u > 1.0e-7 && u < 1.0 - 1.0e-7 {
+        .Some((t, Pt.new(a0.x + r.x * t, a0.y + r.y * t)))
+    } else {
+        .None
+    }
+}
+
+/// Split edges of `subj` at all intersection points with `clip`.
+priv fn split_polygon_edges(subj: [Pt], clip: [Pt]) -> Vec<(Pt, Pt)> {
+    let edges: Vec<(Pt, Pt)> = []
+    let n = subj.len
+    let m = clip.len
+    if n < 2 { return edges }
+    for i in 0..n {
+        let a0 = subj[i]
+        let a1 = subj[(i + 1) % n]
+        let ts: Vec<f64> = [0.0, 1.0]
+        for j in 0..m {
+            let b0 = clip[j]
+            let b1 = clip[(j + 1) % m]
+            if seg_intersect(a0, a1, b0, b1) is .Some((t, _)) {
+                ts.push(t)
+            }
+        }
+        // Sort ts ascending
+        for p in 0..ts.len() {
+            for q in (p + 1)..ts.len() {
+                if ts[q] < ts[p] {
+                    let tmp = ts[p]
+                    ts[p] = ts[q]
+                    ts[q] = tmp
+                }
+            }
+        }
+        for k in 1..ts.len() {
+            if ts[k] - ts[k - 1] > 1.0e-7 {
+                let p0 = a0.lerp(a1, ts[k - 1])
+                let p1 = a0.lerp(a1, ts[k])
+                if p0.dist(p1) > 1.0e-7 {
+                    edges.push((p0, p1))
+                }
+            }
+        }
+    }
+    edges
+}
+
+/// Ensure polygon has positive signed area (clockwise in +Y-down screen space).
+priv fn orient_positive(pts: Vec<Pt>) -> Vec<Pt> {
+    if pts.len() < 3 { return pts.clone() }
+    if polyline_signed_area(pts.view_of()) >= 0.0 { return pts.clone() }
+    let out: Vec<Pt> = []
+    let n = pts.len()
+    for i in 0..n { out.push(pts[n - 1 - i]) }
+    out
+}
+
+/// Stitch directed boundary edges into closed loops.
+priv fn stitch_edges(edges: Vec<(Pt, Pt)>) -> Vec<Vec<Pt>> {
+    let loops: Vec<Vec<Pt>> = []
+    let used = Vec.filled<bool>(edges.len(), false)
+    let eps = 1.0e-4
+    for start_i in 0..edges.len() {
+        if used[start_i] { continue }
+        used[start_i] = true
+        let chain: Vec<Pt> = [edges[start_i].0, edges[start_i].1]
+        let cur = edges[start_i].1
+        let origin = edges[start_i].0
+        let guard: u64 = 0
+        while guard < edges.len() + 2 {
+            guard += 1
+            if cur.approx_eq(origin, eps) && chain.len() >= 3 {
+                chain = chain.slice(0, chain.len() - 1)
+                break
+            }
+            let best_i: Option<u64> = .None
+            let best_d = eps * 10.0
+            for j in 0..edges.len() {
+                if used[j] { continue }
+                let d = cur.dist(edges[j].0)
+                if d < best_d {
+                    best_d = d
+                    best_i = .Some(j)
+                }
+            }
+            if best_i is .Some(idx) {
+                used[idx] = true
+                cur = edges[idx].1
+                chain.push(cur)
+            } else {
+                break
+            }
+        }
+        if chain.len() >= 3 { loops.push(chain) }
+    }
+    loops
+}
+
+/// Boolean operation on two closed paths (`Union`, `Subtract`, `Intersect`, `Exclude`).
+pub fn path_boolean(a: Path, b: Path, op: BoolOp, tol: f64 = 0.5) -> Path {
+    let polys_a = a.flatten(tol)
+    let polys_b = b.flatten(tol)
+    if polys_a.is_empty() {
+        return match op { .Union | .Exclude => b.clone(), _ => Path.new() }
+    }
+    if polys_b.is_empty() {
+        return match op { .Union | .Subtract | .Exclude => a.clone(), .Intersect => Path.new() }
+    }
+    // Fast exact path for convex intersection via Sutherland-Hodgman
+    if op == .Intersect && polys_a.len() == 1 && polys_b.len() == 1 && is_convex(polys_b[0].pts.view_of()) {
+        let clip = orient_positive(polys_b[0].pts.clone())
+        let cur = orient_positive(polys_a[0].pts.clone())
+        let m = clip.len()
+        for i in 0..m {
+            cur = clip_half_plane(cur.view_of(), clip[i], clip[(i + 1) % m], true)
+            if cur.is_empty() { return Path.new() }
+        }
+        return Path.from_polyline(Polyline { pts: cur, closed: true })
+    }
+    // General planar subdivision boolean on primary closed rings
+    let ring_a = orient_positive(polys_a[0].pts.clone())
+    let ring_b = orient_positive(polys_b[0].pts.clone())
+    let pa: Vec<Polyline> = [Polyline { pts: ring_a.clone(), closed: true }]
+    let pb: Vec<Polyline> = [Polyline { pts: ring_b.clone(), closed: true }]
+    let edges_a = split_polygon_edges(ring_a.view_of(), ring_b.view_of())
+    let edges_b = split_polygon_edges(ring_b.view_of(), ring_a.view_of())
+    let kept: Vec<(Pt, Pt)> = []
+    for (p0, p1) in edges_a {
+        let mid = p0.lerp(p1, 0.5)
+        let in_b = winding_number(pb.view_of(), mid) != 0
+        let keep = match op {
+            .Union => !in_b
+            .Subtract => !in_b
+            .Intersect => in_b
+            .Exclude => !in_b
+        }
+        if keep { kept.push((p0, p1)) }
+        else if op == .Exclude { kept.push((p1, p0)) }
+    }
+    for (p0, p1) in edges_b {
+        let mid = p0.lerp(p1, 0.5)
+        let in_a = winding_number(pa.view_of(), mid) != 0
+        match op {
+            .Union => if !in_a { kept.push((p0, p1)) }
+            .Subtract => if in_a { kept.push((p1, p0)) }
+            .Intersect => if in_a { kept.push((p0, p1)) }
+            .Exclude => if !in_a { kept.push((p0, p1)) } else { kept.push((p1, p0)) }
+        }
+    }
+    let out = Path.new()
+    for ring in stitch_edges(kept) {
+        out.append(Path.from_polyline(Polyline { pts: ring.clone(), closed: true }))
+    }
+    out
+}
+
+/// Offset a closed path outward (`delta > 0`) or inward (`delta < 0`) with miter-bevel joins.
+pub fn path_offset(p: Path, delta: f64, miter_limit: f64 = 4.0, tol: f64 = 0.5) -> Path {
+    if std.f64.abs(delta) < 1.0e-6 { return p.clone() }
+    let out = Path.new()
+    for poly in p.flatten(tol) {
+        let n = poly.pts.len()
+        if n < 3 { continue }
+        let pts = orient_positive(poly.pts)
+        let res: Vec<Pt> = []
+        for i in 0..n {
+            let prev = pts[(i + n - 1) % n]
+            let cur = pts[i]
+            let next = pts[(i + 1) % n]
+            let e1 = cur.sub(prev).norm()
+            let e2 = next.sub(cur).norm()
+            // Outward normal for clockwise (+Y-down) ring is (ey, -ex)
+            let n1 = Pt.new(e1.y, -e1.x)
+            let n2 = Pt.new(e2.y, -e2.x)
+            let bis = n1.add(n2)
+            let blen = bis.len()
+            if blen < 1.0e-6 {
+                res.push(cur.add(n1.scale(delta)))
+            } else {
+                let bdir = bis.scale(1.0 / blen)
+                let denom = bdir.dot(n1)
+                let miter = if std.f64.abs(denom) > 1.0e-6 { delta / denom } else { delta }
+                if std.f64.abs(miter) > std.f64.abs(delta) * miter_limit {
+                    res.push(cur.add(n1.scale(delta)))
+                    res.push(cur.add(n2.scale(delta)))
+                } else {
+                    res.push(cur.add(bdir.scale(miter)))
+                }
+            }
+        }
+        out.append(Path.from_polyline(Polyline { pts: res, closed: poly.closed }))
+    }
+    out
+}
+
+/// Ramer-Douglas-Peucker polyline simplification.
+priv fn rdp_rec(pts: [Pt], first: u64, last: u64, eps: f64, mut keep: Vec<bool>) {
+    if last <= first + 1 { return }
+    let best_d = 0.0
+    let best_i = first
+    let a = pts[first]
+    let b = pts[last]
+    for i in (first + 1)..last {
+        let d = dist_to_segment(pts[i], a, b)
+        if d > best_d {
+            best_d = d
+            best_i = i
+        }
+    }
+    if best_d > eps {
+        keep[best_i] = true
+        rdp_rec(pts, first, best_i, eps, mut keep)
+        rdp_rec(pts, best_i, last, eps, mut keep)
+    }
+}
+
+pub fn simplify_polyline(pts: [Pt], eps: f64) -> Vec<Pt> {
+    let n = pts.len
+    if n <= 2 { return pts.to_vec() }
+    let keep = Vec.filled<bool>(n, false)
+    keep[0] = true
+    keep[n - 1] = true
+    rdp_rec(pts, 0, n - 1, eps, mut keep)
+    let out: Vec<Pt> = []
+    for i in 0..n { if keep[i] { out.push(pts[i]) } }
+    out
+}

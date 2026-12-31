@@ -1,0 +1,283 @@
+/// Colors, linear/radial gradients, strokes, and object styling.
+namespace vec_doc
+
+/// Straight 8-bit sRGB color with alpha.
+@derive(Copy, Eq, std.Json)
+pub struct Color {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+    pub a: u8 = 255
+}
+
+pub fn Color.rgba(r: u8, g: u8, b: u8, a: u8) -> Color { Color { r, g, b, a } }
+pub fn Color.rgb(r: u8, g: u8, b: u8) -> Color { Color { r, g, b, a: 255 } }
+pub fn Color.transparent() -> Color { Color { r: 0, g: 0, b: 0, a: 0 } }
+pub fn Color.black() -> Color { Color.rgb(0, 0, 0) }
+pub fn Color.white() -> Color { Color.rgb(255, 255, 255) }
+
+pub fn Color.with_alpha(c: Color, alpha: f64) -> Color {
+    let a = (std.f64.clamp(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    Color { r: c.r, g: c.g, b: c.b, a }
+}
+
+pub fn Color.lerp(a: Color, b: Color, t_in: f64) -> Color {
+    let t = std.f64.clamp(t_in, 0.0, 1.0)
+    let u = 1.0 - t
+    Color {
+        r: (a.r.to_f64() * u + b.r.to_f64() * t + 0.5).to_u8()
+        g: (a.g.to_f64() * u + b.g.to_f64() * t + 0.5).to_u8()
+        b: (a.b.to_f64() * u + b.b.to_f64() * t + 0.5).to_u8()
+        a: (a.a.to_f64() * u + b.a.to_f64() * t + 0.5).to_u8()
+    }
+}
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+priv fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let .Some(h) = hex_nibble(hi) else { return .None }
+    let .Some(l) = hex_nibble(lo) else { return .None }
+    .Some(h * 16 + l)
+}
+
+/// Parse `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`, or common CSS named colors.
+pub fn Color.parse(text: str) -> Option<Color> {
+    let s = text.trim()
+    if s.is_empty() || s == "none" { return .None }
+    let lower = std.text.ascii_lower_str(s)
+    if lower == "transparent" { return .Some(Color.transparent()) }
+    if lower.starts_with("#") {
+        let bs = std.bytes.of_str(lower)
+        let n = bs.len()
+        if n == 4 {
+            let .Some(r) = hex_nibble(bs[1]) else { return .None }
+            let .Some(g) = hex_nibble(bs[2]) else { return .None }
+            let .Some(b) = hex_nibble(bs[3]) else { return .None }
+            return .Some(Color.rgb(r * 17, g * 17, b * 17))
+        }
+        if n == 5 {
+            let .Some(r) = hex_nibble(bs[1]) else { return .None }
+            let .Some(g) = hex_nibble(bs[2]) else { return .None }
+            let .Some(b) = hex_nibble(bs[3]) else { return .None }
+            let .Some(a) = hex_nibble(bs[4]) else { return .None }
+            return .Some(Color.rgba(r * 17, g * 17, b * 17, a * 17))
+        }
+        if n == 7 {
+            let .Some(r) = hex_byte(bs[1], bs[2]) else { return .None }
+            let .Some(g) = hex_byte(bs[3], bs[4]) else { return .None }
+            let .Some(b) = hex_byte(bs[5], bs[6]) else { return .None }
+            return .Some(Color.rgb(r, g, b))
+        }
+        if n == 9 {
+            let .Some(r) = hex_byte(bs[1], bs[2]) else { return .None }
+            let .Some(g) = hex_byte(bs[3], bs[4]) else { return .None }
+            let .Some(b) = hex_byte(bs[5], bs[6]) else { return .None }
+            let .Some(a) = hex_byte(bs[7], bs[8]) else { return .None }
+            return .Some(Color.rgba(r, g, b, a))
+        }
+        return .None
+    }
+    if lower.starts_with("rgb(") && lower.ends_with(")") {
+        let inner = lower[4..lower.len() - 1].clone()
+        let parts = inner.split(",")
+        if parts.len() == 3 {
+            let r = (try std.num.parse_f64(parts[0].trim())).ok() ?? 0.0
+            let g = (try std.num.parse_f64(parts[1].trim())).ok() ?? 0.0
+            let b = (try std.num.parse_f64(parts[2].trim())).ok() ?? 0.0
+            return .Some(Color.rgb(
+                std.f64.clamp(r, 0.0, 255.0).to_u8(),
+                std.f64.clamp(g, 0.0, 255.0).to_u8(),
+                std.f64.clamp(b, 0.0, 255.0).to_u8(),
+            ))
+        }
+    }
+    if lower.starts_with("rgba(") && lower.ends_with(")") {
+        let inner = lower[5..lower.len() - 1].clone()
+        let parts = inner.split(",")
+        if parts.len() == 4 {
+            let r = (try std.num.parse_f64(parts[0].trim())).ok() ?? 0.0
+            let g = (try std.num.parse_f64(parts[1].trim())).ok() ?? 0.0
+            let b = (try std.num.parse_f64(parts[2].trim())).ok() ?? 0.0
+            let a = (try std.num.parse_f64(parts[3].trim())).ok() ?? 1.0
+            return .Some(Color.rgba(
+                std.f64.clamp(r, 0.0, 255.0).to_u8(),
+                std.f64.clamp(g, 0.0, 255.0).to_u8(),
+                std.f64.clamp(b, 0.0, 255.0).to_u8(),
+                (std.f64.clamp(a, 0.0, 1.0) * 255.0 + 0.5).to_u8(),
+            ))
+        }
+    }
+    match lower {
+        "black" => .Some(Color.rgb(0, 0, 0))
+        "white" => .Some(Color.rgb(255, 255, 255))
+        "red" => .Some(Color.rgb(255, 0, 0))
+        "green" => .Some(Color.rgb(0, 128, 0))
+        "blue" => .Some(Color.rgb(0, 0, 255))
+        "yellow" => .Some(Color.rgb(255, 255, 0))
+        "cyan" | "aqua" => .Some(Color.rgb(0, 255, 255))
+        "magenta" | "fuchsia" => .Some(Color.rgb(255, 0, 255))
+        "orange" => .Some(Color.rgb(255, 165, 0))
+        "purple" => .Some(Color.rgb(128, 0, 128))
+        "gray" | "grey" => .Some(Color.rgb(128, 128, 128))
+        "silver" => .Some(Color.rgb(192, 192, 192))
+        "navy" => .Some(Color.rgb(0, 0, 128))
+        "teal" => .Some(Color.rgb(0, 128, 128))
+        "coral" => .Some(Color.rgb(255, 127, 80))
+        "gold" => .Some(Color.rgb(255, 215, 0))
+        "indigo" => .Some(Color.rgb(75, 0, 130))
+        "crimson" => .Some(Color.rgb(220, 20, 60))
+        _ => .None
+    }
+}
+
+priv fn push_hex_u8(mut out: std.bytes.Bytes, v: u8) {
+    let digits = "0123456789abcdef"
+    let hi = (v / 16).to_u64()
+    let lo = (v % 16).to_u64()
+    out.push_byte(digits.byte(hi))
+    out.push_byte(digits.byte(lo))
+}
+
+/// Format as `#rrggbb` (or `#rrggbbaa` when `a < 255`).
+pub fn Color.to_hex(c: Color) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('#')
+    push_hex_u8(mut b, c.r)
+    push_hex_u8(mut b, c.g)
+    push_hex_u8(mut b, c.b)
+    if c.a < 255 { push_hex_u8(mut b, c.a) }
+    b.to_str() ?? "#000000"
+}
+
+/// Format as `#rrggbb` always (ignoring alpha, for SVG `fill` + separate `fill-opacity`).
+pub fn Color.to_hex_rgb(c: Color) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('#')
+    push_hex_u8(mut b, c.r)
+    push_hex_u8(mut b, c.g)
+    push_hex_u8(mut b, c.b)
+    b.to_str() ?? "#000000"
+}
+
+@derive(Copy, std.Json)
+pub struct GradStop {
+    pub offset: f64 = 0.0
+    pub color: Color = Color {}
+}
+
+/// Evaluate a sorted list of gradient stops at parameter `t in [0, 1]`.
+pub fn sample_stops(stops: [GradStop], t_in: f64) -> Color {
+    let n = stops.len
+    if n == 0 { return Color.transparent() }
+    if n == 1 { return stops[0].color }
+    let t = std.f64.clamp(t_in, 0.0, 1.0)
+    if t <= stops[0].offset { return stops[0].color }
+    if t >= stops[n - 1].offset { return stops[n - 1].color }
+    for i in 1..n {
+        if t <= stops[i].offset {
+            let a = stops[i - 1]
+            let b = stops[i]
+            let span = b.offset - a.offset
+            let frac = if span < 1.0e-9 { 0.0 } else { (t - a.offset) / span }
+            return Color.lerp(a.color, b.color, frac)
+        }
+    }
+    stops[n - 1].color
+}
+
+@derive(std.Json)
+pub struct LinearGrad {
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+    pub x2: f64 = 1.0
+    pub y2: f64 = 0.0
+    pub user_space: bool = false
+    pub stops: Vec<GradStop> = []
+}
+
+@derive(std.Json)
+pub struct RadialGrad {
+    pub cx: f64 = 0.5
+    pub cy: f64 = 0.5
+    pub r: f64 = 0.5
+    pub fx: f64 = 0.5
+    pub fy: f64 = 0.5
+    pub user_space: bool = false
+    pub stops: Vec<GradStop> = []
+}
+
+@derive(std.Json)
+pub enum Paint {
+    None
+    Solid { color: Color }
+    Linear { grad: LinearGrad }
+    Radial { grad: RadialGrad }
+}
+
+pub fn Paint.solid(color: Color) -> Paint { .Solid { color } }
+
+/// Primary representative color of a paint (useful for UI swatch chips).
+pub fn Paint.preview_color(p: Paint) -> Option<Color> {
+    match p {
+        .None => .None
+        .Solid { color } => .Some(color)
+        .Linear { grad } => if grad.stops.is_empty() { .None } else { .Some(grad.stops[0].color) }
+        .Radial { grad } => if grad.stops.is_empty() { .None } else { .Some(grad.stops[0].color) }
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum FillRule { NonZero, EvenOdd }
+
+@derive(Copy, Eq, std.Json)
+pub enum LineCap { Butt, Round, Square }
+
+@derive(Copy, Eq, std.Json)
+pub enum LineJoin { Miter, Round, Bevel }
+
+@derive(Copy, Eq, std.Json)
+pub enum BlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }
+
+@derive(Copy, Eq, std.Json)
+pub enum TextAlign { Start, Center, End }
+
+@derive(std.Json)
+pub struct Stroke {
+    pub paint: Paint = .None
+    pub width: f64 = 1.0
+    pub cap: LineCap = .Butt
+    pub join: LineJoin = .Miter
+    pub miter_limit: f64 = 4.0
+    pub dash: Vec<f64> = []
+    pub dash_offset: f64 = 0.0
+}
+
+pub fn Stroke.solid(color: Color, width: f64) -> Stroke {
+    Stroke { paint: .Solid { color }, width }
+}
+
+@derive(std.Json)
+pub struct Style {
+    pub fill: Paint = .None
+    pub fill_rule: FillRule = .NonZero
+    pub stroke: Option<Stroke> = .None
+    pub opacity: f64 = 1.0
+    pub blend: BlendMode = .Normal
+}
+
+pub fn Style.filled(color: Color) -> Style {
+    Style { fill: .Solid { color } }
+}
+
+pub fn Style.stroked(color: Color, width: f64) -> Style {
+    Style { fill: .None, stroke: .Some(Stroke.solid(color, width)) }
+}
+
+pub fn Style.fill_and_stroke(fill: Color, stroke: Color, width: f64) -> Style {
+    Style { fill: .Solid { color: fill }, stroke: .Some(Stroke.solid(stroke, width)) }
+}

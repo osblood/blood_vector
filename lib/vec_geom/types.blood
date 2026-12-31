@@ -1,0 +1,240 @@
+/// Core 2D points, bounding rectangles, and 2x3 affine transforms.
+namespace vec_geom
+
+/// A 2D point or vector in document coordinate space (origin top-left, +X right, +Y down).
+@derive(Copy, Eq, std.Json)
+pub struct Pt {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+pub fn Pt.new(x: f64, y: f64) -> Pt { Pt { x, y } }
+pub fn Pt.zero() -> Pt { Pt { x: 0.0, y: 0.0 } }
+pub fn Pt.add(a: Pt, b: Pt) -> Pt { Pt { x: a.x + b.x, y: a.y + b.y } }
+pub fn Pt.sub(a: Pt, b: Pt) -> Pt { Pt { x: a.x - b.x, y: a.y - b.y } }
+pub fn Pt.scale(p: Pt, s: f64) -> Pt { Pt { x: p.x * s, y: p.y * s } }
+pub fn Pt.neg(p: Pt) -> Pt { Pt { x: -p.x, y: -p.y } }
+pub fn Pt.dot(a: Pt, b: Pt) -> f64 { a.x * b.x + a.y * b.y }
+pub fn Pt.cross(a: Pt, b: Pt) -> f64 { a.x * b.y - a.y * b.x }
+pub fn Pt.len_sq(p: Pt) -> f64 { p.x * p.x + p.y * p.y }
+pub fn Pt.len(p: Pt) -> f64 { std.f64.hypot(p.x, p.y) }
+pub fn Pt.dist(a: Pt, b: Pt) -> f64 { a.sub(b).len() }
+pub fn Pt.dist_sq(a: Pt, b: Pt) -> f64 { a.sub(b).len_sq() }
+
+pub fn Pt.norm(p: Pt) -> Pt {
+    let l = p.len()
+    if l < 1.0e-12 { return Pt.zero() }
+    Pt { x: p.x / l, y: p.y / l }
+}
+
+pub fn Pt.perp(p: Pt) -> Pt { Pt { x: -p.y, y: p.x } }
+
+pub fn Pt.lerp(a: Pt, b: Pt, t: f64) -> Pt {
+    Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+pub fn Pt.approx_eq(a: Pt, b: Pt, eps: f64) -> bool {
+    std.f64.abs(a.x - b.x) <= eps && std.f64.abs(a.y - b.y) <= eps
+}
+
+/// Axis-aligned bounding rectangle. Empty when `min_x > max_x || min_y > max_y`.
+@derive(Copy, std.Json)
+pub struct Rect {
+    pub min_x: f64 = 1.0e30
+    pub min_y: f64 = 1.0e30
+    pub max_x: f64 = -1.0e30
+    pub max_y: f64 = -1.0e30
+}
+
+pub fn Rect.empty() -> Rect { Rect {} }
+
+pub fn Rect.from_xywh(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    let x0 = std.f64.min(x, x + w)
+    let x1 = std.f64.max(x, x + w)
+    let y0 = std.f64.min(y, y + h)
+    let y1 = std.f64.max(y, y + h)
+    Rect { min_x: x0, min_y: y0, max_x: x1, max_y: y1 }
+}
+
+pub fn Rect.from_pt(p: Pt) -> Rect {
+    Rect { min_x: p.x, min_y: p.y, max_x: p.x, max_y: p.y }
+}
+
+pub fn Rect.is_empty(r: Rect) -> bool {
+    r.min_x > r.max_x || r.min_y > r.max_y
+}
+
+pub fn Rect.width(r: Rect) -> f64 {
+    if r.is_empty() { 0.0 } else { r.max_x - r.min_x }
+}
+
+pub fn Rect.height(r: Rect) -> f64 {
+    if r.is_empty() { 0.0 } else { r.max_y - r.min_y }
+}
+
+pub fn Rect.center(r: Rect) -> Pt {
+    if r.is_empty() { Pt.zero() } else { Pt { x: (r.min_x + r.max_x) * 0.5, y: (r.min_y + r.max_y) * 0.5 } }
+}
+
+pub fn Rect.include(r: Rect, p: Pt) -> Rect {
+    if r.is_empty() { return Rect.from_pt(p) }
+    Rect {
+        min_x: std.f64.min(r.min_x, p.x)
+        min_y: std.f64.min(r.min_y, p.y)
+        max_x: std.f64.max(r.max_x, p.x)
+        max_y: std.f64.max(r.max_y, p.y)
+    }
+}
+
+pub fn Rect.union(a: Rect, b: Rect) -> Rect {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    Rect {
+        min_x: std.f64.min(a.min_x, b.min_x)
+        min_y: std.f64.min(a.min_y, b.min_y)
+        max_x: std.f64.max(a.max_x, b.max_x)
+        max_y: std.f64.max(a.max_y, b.max_y)
+    }
+}
+
+pub fn Rect.expand(r: Rect, amount: f64) -> Rect {
+    if r.is_empty() { return r }
+    Rect {
+        min_x: r.min_x - amount
+        min_y: r.min_y - amount
+        max_x: r.max_x + amount
+        max_y: r.max_y + amount
+    }
+}
+
+pub fn Rect.contains(r: Rect, p: Pt) -> bool {
+    !r.is_empty() && p.x >= r.min_x && p.x <= r.max_x && p.y >= r.min_y && p.y <= r.max_y
+}
+
+pub fn Rect.intersects(a: Rect, b: Rect) -> bool {
+    !a.is_empty() && !b.is_empty() && a.min_x <= b.max_x && a.max_x >= b.min_x && a.min_y <= b.max_y && a.max_y >= b.min_y
+}
+
+/// 2D affine transformation matrix:
+///   x' = a * x + c * y + tx
+///   y' = b * x + d * y + ty
+@derive(Copy, std.Json)
+pub struct Affine {
+    pub a: f64 = 1.0
+    pub b: f64 = 0.0
+    pub c: f64 = 0.0
+    pub d: f64 = 1.0
+    pub tx: f64 = 0.0
+    pub ty: f64 = 0.0
+}
+
+pub fn Affine.identity() -> Affine { Affine {} }
+
+pub fn Affine.is_identity(m: Affine) -> bool {
+    std.f64.abs(m.a - 1.0) < 1.0e-9 && std.f64.abs(m.b) < 1.0e-9 &&
+    std.f64.abs(m.c) < 1.0e-9 && std.f64.abs(m.d - 1.0) < 1.0e-9 &&
+    std.f64.abs(m.tx) < 1.0e-9 && std.f64.abs(m.ty) < 1.0e-9
+}
+
+pub fn Affine.translate(dx: f64, dy: f64) -> Affine {
+    Affine { tx: dx, ty: dy }
+}
+
+pub fn Affine.scale(sx: f64, sy: f64) -> Affine {
+    Affine { a: sx, d: sy }
+}
+
+pub fn Affine.scale_at(sx: f64, sy: f64, center: Pt) -> Affine {
+    Affine.translate(center.x, center.y).mul(Affine.scale(sx, sy)).mul(Affine.translate(-center.x, -center.y))
+}
+
+pub fn Affine.rotate_rad(rad: f64) -> Affine {
+    let cs = std.f64.cos(rad)
+    let sn = std.f64.sin(rad)
+    Affine { a: cs, b: sn, c: -sn, d: cs }
+}
+
+pub fn Affine.rotate_deg(deg: f64) -> Affine {
+    Affine.rotate_rad(deg * std.f64.PI / 180.0)
+}
+
+pub fn Affine.rotate_at(deg: f64, center: Pt) -> Affine {
+    Affine.translate(center.x, center.y).mul(Affine.rotate_deg(deg)).mul(Affine.translate(-center.x, -center.y))
+}
+
+pub fn Affine.skew(ax_deg: f64, ay_deg: f64) -> Affine {
+    let kx = std.f64.tan(ax_deg * std.f64.PI / 180.0)
+    let ky = std.f64.tan(ay_deg * std.f64.PI / 180.0)
+    Affine { a: 1.0, b: ky, c: kx, d: 1.0 }
+}
+
+/// Matrix composition: applies `rhs` first, then `lhs`.
+pub fn Affine.mul(lhs: Affine, rhs: Affine) -> Affine {
+    Affine {
+        a: lhs.a * rhs.a + lhs.c * rhs.b
+        b: lhs.b * rhs.a + lhs.d * rhs.b
+        c: lhs.a * rhs.c + lhs.c * rhs.d
+        d: lhs.b * rhs.c + lhs.d * rhs.d
+        tx: lhs.a * rhs.tx + lhs.c * rhs.ty + lhs.tx
+        ty: lhs.b * rhs.tx + lhs.d * rhs.ty + lhs.ty
+    }
+}
+
+pub fn Affine.apply(m: Affine, p: Pt) -> Pt {
+    Pt {
+        x: m.a * p.x + m.c * p.y + m.tx
+        y: m.b * p.x + m.d * p.y + m.ty
+    }
+}
+
+pub fn Affine.apply_vec(m: Affine, v: Pt) -> Pt {
+    Pt {
+        x: m.a * v.x + m.c * v.y
+        y: m.b * v.x + m.d * v.y
+    }
+}
+
+pub fn Affine.det(m: Affine) -> f64 { m.a * m.d - m.b * m.c }
+
+pub fn Affine.invert(m: Affine) -> Option<Affine> {
+    let det = m.det()
+    if std.f64.abs(det) < 1.0e-12 { return .None }
+    let inv = 1.0 / det
+    let a = m.d * inv
+    let b = -m.b * inv
+    let c = -m.c * inv
+    let d = m.a * inv
+    let tx = -(a * m.tx + c * m.ty)
+    let ty = -(b * m.tx + d * m.ty)
+    .Some(Affine { a, b, c, d, tx, ty })
+}
+
+pub fn Affine.transform_rect(m: Affine, r: Rect) -> Rect {
+    if r.is_empty() { return Rect.empty() }
+    let out = Rect.from_pt(m.apply(Pt.new(r.min_x, r.min_y)))
+    out = out.include(m.apply(Pt.new(r.max_x, r.min_y)))
+    out = out.include(m.apply(Pt.new(r.max_x, r.max_y)))
+    out = out.include(m.apply(Pt.new(r.min_x, r.max_y)))
+    out
+}
+
+/// Format a floating-point number cleanly with up to `decimals` places, trimming trailing zeros.
+pub fn fmt_num(x: f64, decimals: u64) -> str {
+    if !std.f64.is_finite(x) { return "0" }
+    let scale: f64 = 1.0
+    for _ in 0..decimals { scale *= 10.0 }
+    let rounded = std.f64.round(x * scale)
+    if std.f64.abs(rounded) < 0.5 { return "0" }
+    let neg = rounded < 0.0
+    let mag = std.f64.abs(rounded).to_u64()
+    let sc_u = scale.to_u64()
+    let whole = mag / sc_u
+    let frac = mag % sc_u
+    let sign = if neg { "-" } else { "" }
+    if decimals == 0 || frac == 0 { return "$sign$whole" }
+    let frac_str = "${sc_u + frac}"
+    let digits = frac_str[1..frac_str.len()].clone()
+    let end = digits.len()
+    while end > 0 && digits.byte(end - 1) == '0' { end -= 1 }
+    if end == 0 { "$sign$whole" } else { "$sign$whole.${digits[0..end]}" }
+}

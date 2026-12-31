@@ -1,0 +1,109 @@
+/// `hvector` entry point: headless CLI subcommands, headless `--scene`/`--snap` capture, and live GPU editor with `--debug`.
+namespace hvector
+
+priv fn wants_capture(args: Vec<str>) -> bool {
+    for a in args {
+        for w in ["--list-scenes", "--scene", "--snap", "--strip", "--out", "--video", "--trace"] {
+            if a == w { return true }
+        }
+    }
+    false
+}
+
+priv fn first_file_arg(args: Vec<str>) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--debug" { i += 2; continue }
+        if a.starts_with("-") { i += 1; continue }
+        return .Some(a)
+    }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if dispatch_cli(args) is .Some(code) {
+            return code
+        }
+        if wants_capture(args) {
+            return poraui.capture.command<Model, Msg>(
+                "Blood Vector",
+                poraui.capture.Size { width: 1280, height: 800 },
+                SCENES,
+            ) { o =>
+                let dark = o.dark || o.scene == "dark"
+                let m = scene(o.scene, dark)
+                if o.size is .Some(sz) {
+                    m.win_w = sz.width.to_f32()
+                    m.win_h = sz.height.to_f32()
+                }
+                m
+            }
+        }
+        if command_line.standard(command_line.About { name: "hvector", version: VERSION, line: "Native vector graphics editor (port of VectorCraft)", serves: false, window: true }, args) is .Some(code) {
+            return code
+        }
+
+        let watch = rpcbin.stop_signals() catch { e => {
+            std.sys.Stdio.eprintln("signals: ${e.kind}")
+            return 1
+        } }
+        defer { std.sys.Signals.close(move watch) ?? () }
+
+        let initial_doc = if first_file_arg(args) is .Some(path) {
+            load_document(path) catch {
+                vec_io.IoError { why } => {
+                    std.sys.Stdio.eprintln("warning: $why — opening demo poster")
+                    vec_doc.Document.demo_poster()
+                }
+            }
+        } else {
+            vec_doc.Document.demo_poster()
+        }
+        let s = Model.new(initial_doc, true)
+        let last_dark = s.dark
+
+        ui_debug.run_with_window(
+            "Blood Vector",
+            1280.0,
+            800.0,
+            ui.tokens.Theme.Dark,
+            watch,
+            mut s,
+            { s, mut v => ui.App.draw(s, mut v) },
+            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
+            { mut s, move news =>
+                let changed = false
+                if std.f32.abs(news.w - s.win_w) > 1.0 || std.f32.abs(news.h - s.win_h) > 1.0 {
+                    s.win_w = news.w
+                    s.win_h = news.h
+                    changed = true
+                }
+                if !news.images.is_empty() {
+                    if !s.canvas_image.is_none() { s.release_images.push(s.canvas_image) }
+                    s.canvas_image = news.images[0]
+                    changed = true
+                }
+                let wish = ui_debug.Wish {}
+                if !s.release_images.is_empty() {
+                    wish.release = std.mem.replace(mut s.release_images, [])
+                }
+                if s.dark != last_dark {
+                    last_dark = s.dark
+                    wish.theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+                }
+                if s.dirty_canvas {
+                    s.dirty_canvas = false
+                    let ab = s.session.doc.primary_artboard()
+                    let rw = std.num.clamp(ab.width.to_u64(), 64u64, 1200u64)
+                    let rh = std.num.clamp(ab.height.to_u64(), 64u64, 900u64)
+                    let rendered = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: rw, height: rh })
+                    wish.images.push(ui_debug.Pixels { rgba: rendered.pixels, wide: rendered.width, high: rendered.height })
+                }
+                ui_debug.Turn { changed, wish }
+            },
+        )
+    }
+}

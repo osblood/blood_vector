@@ -1,0 +1,9 @@
+/// Anti-aliased CPU RGBA8 vector rasterizer for fills, gradients, strokes, clipping, blend modes, and image encoding.
+Package {
+    name: "vec_render"
+    deps: [
+        Dep { name: "vec_geom", source: .Path { path: "../vec_geom" } }
+        Dep { name: "vec_doc", source: .Path { path: "../vec_doc" } }
+        Dep { name: "image", source: .Blood }
+    ]
+}

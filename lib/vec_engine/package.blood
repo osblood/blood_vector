@@ -1,0 +1,10 @@
+/// Unified JSON command registry, session state, tools, and batch runner for UI, CLI, and agents.
+Package {
+    name: "vec_engine"
+    deps: [
+        Dep { name: "vec_geom", source: .Path { path: "../vec_geom" } }
+        Dep { name: "vec_doc", source: .Path { path: "../vec_doc" } }
+        Dep { name: "vec_render", source: .Path { path: "../vec_render" } }
+        Dep { name: "vec_io", source: .Path { path: "../vec_io" } }
+    ]
+}

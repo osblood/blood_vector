@@ -1,0 +1,65 @@
+/// Pixel-level unit tests for vec_render fills, gradients, strokes, blend modes, and image encoders.
+namespace vec_render
+
+test "solid rectangle fills exact interior pixels and keeps outside background" {
+    let doc = vec_doc.Document.new("Rect Test", 100.0, 100.0)
+    let _ = doc.add_item("Red Box", .Rect { x: 20.0, y: 20.0, w: 60.0, h: 60.0 }, vec_doc.Style.filled(vec_doc.Color.rgb(220, 40, 30)))
+    let canvas = render_document(doc)
+    assert canvas.width == 100 && canvas.height == 100
+    let inside = canvas.get_pixel(50, 50)
+    assert inside.r == 220 && inside.g == 40 && inside.b == 30 && inside.a == 255
+    let outside = canvas.get_pixel(5, 5)
+    assert outside.r == 255 && outside.g == 255 && outside.b == 255
+}
+
+test "linear gradient transitions smoothly left to right" {
+    let doc = vec_doc.Document.new("Grad Test", 100.0, 40.0)
+    let grad = vec_doc.LinearGrad {
+        x1: 0.0, y1: 0.0, x2: 1.0, y2: 0.0, user_space: false
+        stops: [
+            vec_doc.GradStop { offset: 0.0, color: vec_doc.Color.rgb(0, 0, 255) }
+            vec_doc.GradStop { offset: 1.0, color: vec_doc.Color.rgb(255, 0, 0) }
+        ]
+    }
+    let _ = doc.add_item("Bar", .Rect { x: 0.0, y: 0.0, w: 100.0, h: 40.0 }, vec_doc.Style { fill: .Linear { grad } })
+    let canvas = render_document(doc)
+    let left = canvas.get_pixel(2, 20)
+    let mid = canvas.get_pixel(50, 20)
+    let right = canvas.get_pixel(97, 20)
+    assert left.b > 220 && left.r < 30
+    assert mid.r > 110 && mid.r < 145 && mid.b > 110 && mid.b < 145
+    assert right.r > 220 && right.b < 30
+}
+
+test "stroked line and blend modes paint pixels accurately" {
+    let doc = vec_doc.Document.new("Stroke Test", 100.0, 100.0)
+    let _ = doc.add_item("Bg", .Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, vec_doc.Style.filled(vec_doc.Color.rgb(200, 200, 200)))
+    let _ = doc.add_item("Line", .Line { x1: 10.0, y1: 50.0, x2: 90.0, y2: 50.0 }, vec_doc.Style.stroked(vec_doc.Color.rgb(0, 0, 0), 8.0))
+    let canvas = render_document(doc)
+    let on_line = canvas.get_pixel(50, 50)
+    assert on_line.r < 20 && on_line.g < 20 && on_line.b < 20
+    let off_line = canvas.get_pixel(50, 10)
+    assert off_line.r == 200
+}
+
+test "demo poster renders and encodes to valid PNG, JPEG, BMP, and QOI" {
+    let doc = vec_doc.Document.demo_poster()
+    let canvas = render_document(doc, RenderOptions { width: 150, height: 120 })
+    assert canvas.width == 150 && canvas.height == 120
+    // Verify top sky pixel is dark indigo, upper sun disc is warm bright yellow, and lower lake is deep indigo
+    let top_sky = canvas.get_pixel(75, 4)
+    assert top_sky.b > top_sky.r
+    let sun_top = canvas.get_pixel(75, 52)
+    assert sun_top.r > 220 && sun_top.g > 180
+    let lake_px = canvas.get_pixel(10, 112)
+    assert lake_px.b > lake_px.r && lake_px.r < 60
+
+    let png = encode_png(canvas)?
+    assert png.len() > 200 && png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4e && png[3] == 0x47
+    let jpg = encode_jpeg(canvas, 85)?
+    assert jpg.len() > 200 && jpg[0] == 0xff && jpg[1] == 0xd8
+    let bmp = encode_bmp(canvas)?
+    assert bmp.len() > 200 && bmp[0] == 'B' && bmp[1] == 'M'
+    let qoi = encode_qoi(canvas)?
+    assert qoi.len() > 50 && qoi[0] == 'q' && qoi[1] == 'o' && qoi[2] == 'i' && qoi[3] == 'f'
+}

@@ -1,0 +1,29 @@
+# hero_repo.toml — blood_vector
+
+name              = "blood_vector"
+display           = "Blood Vector"
+description       = "Native vector graphics editor and headless CLI in Blood (port of VectorCraft)."
+status            = "construction"
+forge_org         = "blood_code"
+forge_repo        = "blood_vector"
+forge_repo_branch = "development"
+
+services = []
+
+[[content]]
+name         = "blood_vector_docs"
+path         = "docs"
+display      = "Blood Vector Docs"
+description  = "Documentation collection for blood_vector."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_vector_manual"
+path         = "docs/blood_vector_manual"
+display      = "Blood Vector Manual"
+description  = "User and engineering manual for blood_vector and hvector."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

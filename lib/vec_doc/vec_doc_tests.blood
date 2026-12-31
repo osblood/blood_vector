@@ -1,0 +1,66 @@
+/// Unit tests for vec_doc color parsing, document operations, alignment, booleans, and undo/redo history.
+namespace vec_doc
+
+test "color parse and hex round-trip" {
+    let .Some(c1) = Color.parse("#e8573f") else { assert false }
+    assert c1.r == 232 && c1.g == 87 && c1.b == 63 && c1.a == 255
+    assert c1.to_hex() == "#e8573f"
+
+    let .Some(c2) = Color.parse("#f0a") else { assert false }
+    assert c2.r == 255 && c2.g == 0 && c2.b == 170
+
+    let .Some(c3) = Color.parse("rgba(10, 20, 30, 0.5)") else { assert false }
+    assert c3.r == 10 && c3.g == 20 && c3.b == 30 && c3.a >= 127 && c3.a <= 128
+
+    let .Some(c4) = Color.parse("coral") else { assert false }
+    assert c4.r == 255 && c4.g == 127 && c4.b == 80
+}
+
+test "gradient stop sampling interpolates linearly" {
+    let stops = [
+        GradStop { offset: 0.0, color: Color.rgb(0, 0, 0) }
+        GradStop { offset: 1.0, color: Color.rgb(200, 100, 50) }
+    ]
+    let mid = sample_stops(stops, 0.5)
+    assert mid.r == 100 && mid.g == 50 && mid.b == 25
+}
+
+test "document crud, hit test, alignment, and undo/redo" {
+    let doc = Document.new("Test", 400.0, 300.0)
+    let hist = History.new()
+
+    hist.record("Add Rect", doc)
+    let id1 = doc.add_item("Box A", .Rect { x: 20.0, y: 20.0, w: 80.0, h: 60.0 }, Style.filled(Color.rgb(232, 87, 63)))
+    assert doc.items.len() == 1
+    assert doc.hit_test(vec_geom.Pt.new(50.0, 40.0)) == .Some(id1)
+    assert doc.hit_test(vec_geom.Pt.new(200.0, 200.0)) is .None
+
+    hist.record("Add Circle", doc)
+    let id2 = doc.add_item("Ball B", .Ellipse { cx: 200.0, cy: 150.0, rx: 40.0, ry: 40.0 }, Style.filled(Color.rgb(20, 184, 166)))
+    assert doc.items.len() == 2
+
+    // Align left moves Ball B to x = 20
+    let moved = doc.align_items([id1, id2], .Left)
+    assert moved == 1
+    let .Some(i2) = doc.find_item_idx(id2) else { assert false }
+    assert std.f64.abs(doc.items[i2].bounds().min_x - 20.0) < 0.5
+
+    // Undo restores 1 item, then undo again restores 0 items, then redo restores 1 item
+    let .Some((_, prev1)) = hist.undo(doc) else { assert false }
+    doc = prev1
+    assert doc.items.len() == 1
+    let .Some((_, prev0)) = hist.undo(doc) else { assert false }
+    doc = prev0
+    assert doc.items.len() == 0
+    let .Some((_, redone)) = hist.redo(doc) else { assert false }
+    doc = redone
+    assert doc.items.len() == 1
+}
+
+test "demo documents build valid multi-layer artwork" {
+    let poster = Document.demo_poster()
+    assert poster.layers.len() == 3
+    assert poster.items.len() >= 15
+    let shapes = Document.demo_shapes()
+    assert shapes.items.len() >= 4
+}

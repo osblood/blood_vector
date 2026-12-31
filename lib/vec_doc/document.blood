@@ -1,0 +1,370 @@
+/// Document tree: artboards, layers, items, shapes, swatches, alignment, and undo/redo history.
+namespace vec_doc
+
+@derive(std.Json)
+pub enum ShapeKind {
+    Rect { x: f64, y: f64, w: f64, h: f64, rx: f64 = 0.0, ry: f64 = 0.0 }
+    Ellipse { cx: f64, cy: f64, rx: f64, ry: f64 }
+    Polygon { cx: f64, cy: f64, radius: f64, sides: u64, rotation_deg: f64 = -90.0 }
+    Star { cx: f64, cy: f64, outer_r: f64, inner_r: f64, points: u64, rotation_deg: f64 = -90.0 }
+    Line { x1: f64, y1: f64, x2: f64, y2: f64 }
+    Path { path: vec_geom.Path }
+    Text { x: f64, y: f64, content: str, font_size: f64 = 24.0, font_family: str = "Sans", bold: bool = false, align: TextAlign = .Start }
+    Group { children: Vec<u64> = [], clip_first: bool = false }
+}
+
+/// Convert a shape into its local-space geometric path (Groups and Text return bounds/empty).
+pub fn ShapeKind.to_path(k: ShapeKind) -> vec_geom.Path {
+    match k {
+        .Rect { x, y, w, h, rx, ry } => vec_geom.Path.rect(x, y, w, h, rx, ry)
+        .Ellipse { cx, cy, rx, ry } => vec_geom.Path.ellipse(cx, cy, rx, ry)
+        .Polygon { cx, cy, radius, sides, rotation_deg } => vec_geom.Path.polygon(cx, cy, radius, sides, rotation_deg)
+        .Star { cx, cy, outer_r, inner_r, points, rotation_deg } => vec_geom.Path.star(cx, cy, outer_r, inner_r, points, rotation_deg)
+        .Line { x1, y1, x2, y2 } => vec_geom.Path.line_seg(x1, y1, x2, y2)
+        .Path { path } => path.clone()
+        .Text { x, y, content, font_size, .. } => {
+            let w = std.f64.max(font_size * 0.6 * content.len().to_f64(), font_size)
+            vec_geom.Path.rect(x, y - font_size * 0.85, w, font_size * 1.1)
+        }
+        .Group { .. } => vec_geom.Path.new()
+    }
+}
+
+pub fn ShapeKind.kind_name(k: ShapeKind) -> str {
+    match k {
+        .Rect { .. } => "Rectangle"
+        .Ellipse { .. } => "Ellipse"
+        .Polygon { .. } => "Polygon"
+        .Star { .. } => "Star"
+        .Line { .. } => "Line"
+        .Path { .. } => "Path"
+        .Text { .. } => "Text"
+        .Group { .. } => "Group"
+    }
+}
+
+@derive(std.Json)
+pub struct Item {
+    pub id: u64
+    pub name: str
+    pub kind: ShapeKind
+    pub transform: vec_geom.Affine = vec_geom.Affine {}
+    pub style: Style = Style {}
+    pub visible: bool = true
+    pub locked: bool = false
+    pub layer_id: u64 = 1
+}
+
+/// Transformed world-space path of an item.
+pub fn Item.world_path(item: Item) -> vec_geom.Path {
+    item.kind.to_path().transform(item.transform)
+}
+
+/// World-space bounding box of an item.
+pub fn Item.bounds(item: Item) -> vec_geom.Rect {
+    item.world_path().bounds()
+}
+
+@derive(std.Json)
+pub struct Layer {
+    pub id: u64
+    pub name: str
+    pub visible: bool = true
+    pub locked: bool = false
+    pub opacity: f64 = 1.0
+    pub color_hex: str = "#4f8ef7"
+}
+
+@derive(std.Json)
+pub struct Artboard {
+    pub id: u64
+    pub name: str
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub width: f64 = 800.0
+    pub height: f64 = 600.0
+    pub background: Color = Color { r: 255, g: 255, b: 255, a: 255 }
+}
+
+@derive(std.Json)
+pub struct Swatch {
+    pub name: str
+    pub color: Color
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum AlignMode { Left, CenterX, Right, Top, CenterY, Bottom }
+
+@derive(std.Json)
+pub struct Document {
+    pub title: str = "Untitled"
+    pub artboards: Vec<Artboard> = []
+    pub active_artboard: u64 = 0
+    pub layers: Vec<Layer> = []
+    pub active_layer: u64 = 1
+    pub items: Vec<Item> = []
+    pub swatches: Vec<Swatch> = []
+    pub next_id: u64 = 10
+}
+
+pub fn default_swatches() -> Vec<Swatch> {
+    [
+        Swatch { name: "Vector Red", color: Color.rgb(232, 87, 63) }
+        Swatch { name: "Sunset Gold", color: Color.rgb(255, 179, 71) }
+        Swatch { name: "Coral Pink", color: Color.rgb(255, 94, 98) }
+        Swatch { name: "Violet Dusk", color: Color.rgb(123, 45, 142) }
+        Swatch { name: "Deep Indigo", color: Color.rgb(31, 17, 71) }
+        Swatch { name: "Ocean Teal", color: Color.rgb(20, 184, 166) }
+        Swatch { name: "Sky Cobalt", color: Color.rgb(59, 130, 246) }
+        Swatch { name: "Emerald", color: Color.rgb(16, 185, 129) }
+        Swatch { name: "Slate Ink", color: Color.rgb(30, 41, 59) }
+        Swatch { name: "Paper White", color: Color.rgb(255, 255, 255) }
+    ]
+}
+
+/// Create a fresh empty document with one artboard and one layer.
+pub fn Document.new(title: str = "Untitled", width: f64 = 800.0, height: f64 = 600.0) -> Document {
+    Document {
+        title: title.clone()
+        artboards: [Artboard { id: 1, name: "Artboard 1", width, height }]
+        active_artboard: 0
+        layers: [Layer { id: 1, name: "Layer 1" }]
+        active_layer: 1
+        items: []
+        swatches: default_swatches()
+        next_id: 10
+    }
+}
+
+pub fn Document.alloc_id(mut d: Document) -> u64 {
+    let id = d.next_id
+    d.next_id += 1
+    id
+}
+
+pub fn Document.primary_artboard(d: Document) -> Artboard {
+    if d.artboards.is_empty() { return Artboard { id: 1, name: "Artboard 1" } }
+    let idx = std.num.min(d.active_artboard, d.artboards.len() - 1)
+    d.artboards[idx].clone()
+}
+
+pub fn Document.find_layer_idx(d: Document, id: u64) -> Option<u64> {
+    for i in 0..d.layers.len() {
+        if d.layers[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Document.layer_visible(d: Document, layer_id: u64) -> bool {
+    if d.find_layer_idx(layer_id) is .Some(i) { d.layers[i].visible } else { true }
+}
+
+pub fn Document.layer_locked(d: Document, layer_id: u64) -> bool {
+    if d.find_layer_idx(layer_id) is .Some(i) { d.layers[i].locked } else { false }
+}
+
+pub fn Document.layer_opacity(d: Document, layer_id: u64) -> f64 {
+    if d.find_layer_idx(layer_id) is .Some(i) { d.layers[i].opacity } else { 1.0 }
+}
+
+pub fn Document.add_layer(mut d: Document, name: str) -> u64 {
+    let id = d.alloc_id()
+    let palette = ["#4f8ef7", "#e8573f", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4"]
+    let col = palette[d.layers.len() % palette.len()].clone()
+    d.layers.push(Layer { id, name: name.clone(), color_hex: col })
+    d.active_layer = id
+    id
+}
+
+pub fn Document.add_artboard(mut d: Document, name: str, x: f64, y: f64, width: f64, height: f64) -> u64 {
+    let id = d.alloc_id()
+    d.artboards.push(Artboard { id, name: name.clone(), x, y, width, height })
+    id
+}
+
+pub fn Document.add_item(mut d: Document, name: str, move kind: ShapeKind, move style: Style) -> u64 {
+    let id = d.alloc_id()
+    let layer_id = d.active_layer
+    d.items.push(Item { id, name: name.clone(), kind, style, layer_id })
+    id
+}
+
+pub fn Document.find_item_idx(d: Document, id: u64) -> Option<u64> {
+    for i in 0..d.items.len() {
+        if d.items[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Document.remove_item(mut d: Document, id: u64) -> bool {
+    let .Some(idx) = d.find_item_idx(id) else { return false }
+    let next: Vec<Item> = []
+    for i in 0..d.items.len() {
+        if i != idx { next.push(d.items[i].clone()) }
+    }
+    d.items = next
+    true
+}
+
+pub fn Document.duplicate_item(mut d: Document, id: u64, dx: f64 = 16.0, dy: f64 = 16.0) -> Option<u64> {
+    let .Some(idx) = d.find_item_idx(id) else { return .None }
+    let copy = d.items[idx].clone()
+    let new_id = d.alloc_id()
+    copy.id = new_id
+    copy.name = "${copy.name} Copy"
+    copy.transform = vec_geom.Affine.translate(dx, dy).mul(copy.transform)
+    d.items.push(copy)
+    .Some(new_id)
+}
+
+pub fn Document.bring_to_front(mut d: Document, id: u64) -> bool {
+    let .Some(idx) = d.find_item_idx(id) else { return false }
+    if idx + 1 == d.items.len() { return true }
+    let target = d.items[idx].clone()
+    let next: Vec<Item> = []
+    for i in 0..d.items.len() {
+        if i != idx { next.push(d.items[i].clone()) }
+    }
+    next.push(target)
+    d.items = next
+    true
+}
+
+pub fn Document.send_to_back(mut d: Document, id: u64) -> bool {
+    let .Some(idx) = d.find_item_idx(id) else { return false }
+    if idx == 0 { return true }
+    let target = d.items[idx].clone()
+    let next: Vec<Item> = [target]
+    for i in 0..d.items.len() {
+        if i != idx { next.push(d.items[i].clone()) }
+    }
+    d.items = next
+    true
+}
+
+/// Topmost visible, unlocked item hit at document point `pt`.
+pub fn Document.hit_test(d: Document, pt: vec_geom.Pt) -> Option<u64> {
+    let n = d.items.len()
+    for rev in 0..n {
+        let i = n - 1 - rev
+        let item = d.items[i].clone()
+        if !item.visible || item.locked { continue }
+        if !d.layer_visible(item.layer_id) || d.layer_locked(item.layer_id) { continue }
+        let p = item.world_path()
+        let b = p.bounds().expand(6.0)
+        if !b.contains(pt) { continue }
+        let hit_fill = !(item.style.fill is .None) && p.contains_point(pt, item.style.fill_rule == .EvenOdd)
+        let hit_stroke = if item.style.stroke is .Some(st) { p.hit_stroke(pt, st.width) } else { false }
+        let hit_text = (item.kind is .Text { .. }) && p.bounds().contains(pt)
+        if hit_fill || hit_stroke || hit_text { return .Some(item.id) }
+    }
+    .None
+}
+
+/// Align a set of selected items to their combined bounding box (or the artboard if 1 item).
+pub fn Document.align_items(mut d: Document, ids: [u64], mode: AlignMode) -> u64 {
+    if ids.len == 0 { return 0 }
+    let ref_box = vec_geom.Rect.empty()
+    if ids.len == 1 {
+        let ab = d.primary_artboard()
+        ref_box = vec_geom.Rect.from_xywh(ab.x, ab.y, ab.width, ab.height)
+    } else {
+        for id in ids {
+            if d.find_item_idx(id) is .Some(i) {
+                ref_box = ref_box.union(d.items[i].bounds())
+            }
+        }
+    }
+    if ref_box.is_empty() { return 0 }
+    let moved: u64 = 0
+    for id in ids {
+        if d.find_item_idx(id) is .Some(i) {
+            let b = d.items[i].bounds()
+            if b.is_empty() { continue }
+            let dx = match mode {
+                .Left => ref_box.min_x - b.min_x
+                .CenterX => ref_box.center().x - b.center().x
+                .Right => ref_box.max_x - b.max_x
+                _ => 0.0
+            }
+            let dy = match mode {
+                .Top => ref_box.min_y - b.min_y
+                .CenterY => ref_box.center().y - b.center().y
+                .Bottom => ref_box.max_y - b.max_y
+                _ => 0.0
+            }
+            if std.f64.abs(dx) > 1.0e-6 || std.f64.abs(dy) > 1.0e-6 {
+                d.items[i].transform = vec_geom.Affine.translate(dx, dy).mul(d.items[i].transform)
+                moved += 1
+            }
+        }
+    }
+    moved
+}
+
+/// Apply a Pathfinder boolean operation to two items, creating a new Path item and removing the originals.
+pub fn Document.boolean_items(mut d: Document, id_a: u64, id_b: u64, op: vec_geom.BoolOp) -> Option<u64> {
+    let .Some(ia) = d.find_item_idx(id_a) else { return .None }
+    let .Some(ib) = d.find_item_idx(id_b) else { return .None }
+    let path_a = d.items[ia].world_path()
+    let path_b = d.items[ib].world_path()
+    let style = d.items[ia].style.clone()
+    let layer_id = d.items[ia].layer_id
+    let result = vec_geom.path_boolean(path_a, path_b, op)
+    if result.is_empty() { return .None }
+    let op_name = match op {
+        .Union => "Union"
+        .Subtract => "Subtract"
+        .Intersect => "Intersect"
+        .Exclude => "Exclude"
+    }
+    let _ = d.remove_item(id_a)
+    let _ = d.remove_item(id_b)
+    let new_id = d.alloc_id()
+    d.items.push(Item {
+        id: new_id
+        name: "$op_name Path"
+        kind: .Path { path: result }
+        style
+        layer_id
+    })
+    .Some(new_id)
+}
+
+/// Bounded undo/redo snapshot history.
+pub struct HistoryEntry {
+    pub label: str
+    pub doc: Document
+}
+
+pub struct History {
+    pub past: Vec<HistoryEntry> = []
+    pub future: Vec<HistoryEntry> = []
+    pub max_entries: u64 = 100
+}
+
+pub fn History.new(max_entries: u64 = 100) -> History { History { max_entries } }
+pub fn History.can_undo(h: History) -> bool { !h.past.is_empty() }
+pub fn History.can_redo(h: History) -> bool { !h.future.is_empty() }
+
+pub fn History.record(mut h: History, label: str, before: Document) {
+    h.past.push(HistoryEntry { label: label.clone(), doc: before.clone() })
+    if h.past.len() > h.max_entries {
+        let trimmed: Vec<HistoryEntry> = []
+        for i in 1..h.past.len() { trimmed.push(h.past[i].clone()) }
+        h.past = trimmed
+    }
+    h.future = []
+}
+
+pub fn History.undo(mut h: History, current: Document) -> Option<(str, Document)> {
+    let e = (try h.past.pop()).ok()?
+    h.future.push(HistoryEntry { label: e.label.clone(), doc: current.clone() })
+    .Some((e.label, e.doc))
+}
+
+pub fn History.redo(mut h: History, current: Document) -> Option<(str, Document)> {
+    let e = (try h.future.pop()).ok()?
+    h.past.push(HistoryEntry { label: e.label.clone(), doc: current.clone() })
+    .Some((e.label, e.doc))
+}

@@ -1,0 +1,191 @@
+/// Native .bvec JSON project format, .bvecz ZIP container format, and PDF 1.4 vector Bezier exporter.
+namespace vec_io
+
+@derive(std.Json)
+priv struct ProjectEnvelope {
+    format: str = "blood_vector"
+    version: u64 = 1
+    document: vec_doc.Document
+}
+
+/// Serialize a document to pretty-formatted native `.bvec` JSON.
+pub fn export_bvec_json(doc: vec_doc.Document) -> str {
+    let raw = std.json.encode(ProjectEnvelope { document: doc.clone() })
+    std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw }
+}
+
+/// Deserialize a document from native `.bvec` JSON.
+pub fn import_bvec_json(text: str) -> vec_doc.Document fails { IoError } {
+    let env = std.json.decode<ProjectEnvelope>(text) catch {
+        e => fail IoError { why: "Invalid .bvec JSON: ${e.format()}" }
+    }
+    if env.format != "blood_vector" {
+        fail IoError { why: "Unsupported project format: ${env.format}" }
+    }
+    env.document
+}
+
+/// Export a document as a compressed `.bvecz` ZIP archive containing `document.json` and `preview.svg`.
+pub fn export_bvecz(doc: vec_doc.Document) -> Vec<u8> fails { IoError } {
+    let arc = zip.Archive.new()
+    let json_bytes = std.bytes.of_str(export_bvec_json(doc))
+    let svg_bytes = std.bytes.of_str(export_svg(doc))
+    let manifest = std.bytes.of_str("{\"format\":\"blood_vector\",\"version\":1,\"entry\":\"document.json\"}\n")
+    arc.put("manifest.json", manifest.view_of(), .Deflated) catch { _ => fail IoError { why: "Failed writing manifest.json to zip" } }
+    arc.put("document.json", json_bytes.view_of(), .Deflated) catch { _ => fail IoError { why: "Failed writing document.json to zip" } }
+    arc.put("preview.svg", svg_bytes.view_of(), .Deflated) catch { _ => fail IoError { why: "Failed writing preview.svg to zip" } }
+    arc.to_bytes()
+}
+
+/// Import a document from a `.bvecz` ZIP archive.
+pub fn import_bvecz(data: [u8]) -> vec_doc.Document fails { IoError } {
+    let arc = zip.Archive.from_bytes(data) catch { _ => fail IoError { why: "Invalid .bvecz zip archive" } }
+    let raw = arc.bytes("document.json", zip.Options.default()) catch { _ => fail IoError { why: "Missing document.json in .bvecz archive" } }
+    let text = std.text.from_utf8(raw) catch { _ => fail IoError { why: "document.json is not valid UTF-8" } }
+    import_bvec_json(text)?
+}
+
+priv fn pdf_rgb(c: vec_doc.Color) -> str {
+    "${fmt_n(c.r.to_f64() / 255.0)} ${fmt_n(c.g.to_f64() / 255.0)} ${fmt_n(c.b.to_f64() / 255.0)}"
+}
+
+priv fn pdf_escape(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(s) {
+        if c == '(' || c == ')' || c == '\\' { b.push_byte('\\') }
+        if c >= 32 && c < 127 { b.push_byte(c) } else { b.push_byte(' ') }
+    }
+    b.to_str() ?? ""
+}
+
+/// Emit PDF path construction operators (native cubic Beziers, quads promoted to cubics) with top-left origin mapped to PDF bottom-left.
+priv fn emit_pdf_path(mut out: std.bytes.Bytes, path: vec_geom.Path, ab_x: f64, ab_y: f64, ab_h: f64) {
+    let cur = vec_geom.Pt.zero()
+    for seg in path.segs {
+        match seg {
+            .Move { to } => {
+                out.push_str("${fmt_n(to.x - ab_x)} ${fmt_n(ab_h - (to.y - ab_y))} m\n")
+                cur = to
+            }
+            .Line { to } => {
+                out.push_str("${fmt_n(to.x - ab_x)} ${fmt_n(ab_h - (to.y - ab_y))} l\n")
+                cur = to
+            }
+            .Quad { c, to } => {
+                // Exact degree elevation from quadratic to cubic Bezier
+                let c1 = vec_geom.Pt.new(cur.x + (c.x - cur.x) * (2.0 / 3.0), cur.y + (c.y - cur.y) * (2.0 / 3.0))
+                let c2 = vec_geom.Pt.new(to.x + (c.x - to.x) * (2.0 / 3.0), to.y + (c.y - to.y) * (2.0 / 3.0))
+                out.push_str("${fmt_n(c1.x - ab_x)} ${fmt_n(ab_h - (c1.y - ab_y))} ${fmt_n(c2.x - ab_x)} ${fmt_n(ab_h - (c2.y - ab_y))} ${fmt_n(to.x - ab_x)} ${fmt_n(ab_h - (to.y - ab_y))} c\n")
+                cur = to
+            }
+            .Cubic { c1, c2, to } => {
+                out.push_str("${fmt_n(c1.x - ab_x)} ${fmt_n(ab_h - (c1.y - ab_y))} ${fmt_n(c2.x - ab_x)} ${fmt_n(ab_h - (c2.y - ab_y))} ${fmt_n(to.x - ab_x)} ${fmt_n(ab_h - (to.y - ab_y))} c\n")
+                cur = to
+            }
+            .Close => out.push_str("h\n")
+        }
+    }
+}
+
+/// Export a document to native vector PDF 1.4 (one page per artboard, cubic Bezier curves, fills, strokes, opacity, and vector text).
+pub fn export_pdf(doc: vec_doc.Document) -> Vec<u8> {
+    let ab = doc.primary_artboard()
+    let stream = std.bytes.Bytes.new()
+    let gs_alphas: Vec<u64> = []
+
+    if ab.background.a > 0 {
+        stream.push_str("q ${pdf_rgb(ab.background)} rg 0 0 ${fmt_n(ab.width)} ${fmt_n(ab.height)} re f Q\n")
+    }
+
+    for item in doc.items {
+        if !item.visible || !doc.layer_visible(item.layer_id) { continue }
+        let eff_op = std.f64.clamp(item.style.opacity * doc.layer_opacity(item.layer_id), 0.0, 1.0)
+        if eff_op <= 1.0e-4 { continue }
+        let gs_prefix = ""
+        let pct = (eff_op * 100.0 + 0.5).to_u64()
+        if pct < 100 {
+            let found: Option<u64> = .None
+            for i in 0..gs_alphas.len() { if gs_alphas[i] == pct { found = .Some(i) } }
+            let idx = if found is .Some(k) { k } else { gs_alphas.push(pct); gs_alphas.len() - 1 }
+            gs_prefix = "/GS$idx gs "
+        }
+        if item.kind is .Text { x, y, content, font_size, .. } {
+            let col = item.style.fill.preview_color() ?? vec_doc.Color.black()
+            let pt = item.transform.apply(vec_geom.Pt.new(x, y))
+            stream.push_str("q $gs_prefix BT /F1 ${fmt_n(font_size)} Tf ${pdf_rgb(col)} rg ${fmt_n(pt.x - ab.x)} ${fmt_n(ab.height - (pt.y - ab.y))} Td (${pdf_escape(content)}) Tj ET Q\n")
+            continue
+        }
+        let world_path = item.world_path()
+        if world_path.is_empty() { continue }
+        if item.style.fill.preview_color() is .Some(col) {
+            stream.push_str("q $gs_prefix${pdf_rgb(col)} rg\n")
+            emit_pdf_path(mut stream, world_path, ab.x, ab.y, ab.height)
+            stream.push_str(if item.style.fill_rule == .EvenOdd { "f*\nQ\n" } else { "f\nQ\n" })
+        }
+        if item.style.stroke is .Some(st) {
+            if st.paint.preview_color() is .Some(col) && st.width > 0.0 {
+                let cap_n = match st.cap { .Butt => 0u64, .Round => 1, .Square => 2 }
+                let join_n = match st.join { .Miter => 0u64, .Round => 1, .Bevel => 2 }
+                stream.push_str("q $gs_prefix${pdf_rgb(col)} RG ${fmt_n(st.width)} w $cap_n J $join_n j ")
+                if !st.dash.is_empty() {
+                    let ds: Vec<str> = []
+                    for dv in st.dash { ds.push(fmt_n(dv)) }
+                    stream.push_str("[${std.text.join(ds, " ")}] ${fmt_n(st.dash_offset)} d ")
+                }
+                stream.push_str("\n")
+                emit_pdf_path(mut stream, world_path, ab.x, ab.y, ab.height)
+                stream.push_str("S\nQ\n")
+            }
+        }
+    }
+
+    // Assemble PDF 1.4 objects with valid xref table
+    let pdf = std.bytes.Bytes.new()
+    pdf.push_str("%PDF-1.4\n%")
+    pdf.push_byte(0xE2)
+    pdf.push_byte(0xE3)
+    pdf.push_byte(0xCF)
+    pdf.push_byte(0xD3)
+    pdf.push_byte('\n')
+    let offsets: Vec<u64> = []
+
+    // 1: Catalog
+    offsets.push(pdf.len())
+    pdf.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    // 2: Pages
+    offsets.push(pdf.len())
+    pdf.push_str("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+    // 3: Page (Resources reference Font 4 and ExtGState 6..N)
+    let gs_dict = std.bytes.Bytes.new()
+    for i in 0..gs_alphas.len() {
+        gs_dict.push_str("/GS$i ${6 + i} 0 R ")
+    }
+    let gs_entry = if gs_alphas.is_empty() { "" } else { " /ExtGState << ${gs_dict.to_str() ?? ""} >>" }
+    offsets.push(pdf.len())
+    pdf.push_str("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt_n(ab.width)} ${fmt_n(ab.height)}] /Resources << /Font << /F1 4 0 R >>$gs_entry >> /Contents 5 0 R >>\nendobj\n")
+    // 4: Helvetica Font
+    offsets.push(pdf.len())
+    pdf.push_str("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    // 5: Page Content Stream
+    offsets.push(pdf.len())
+    let sbytes = stream.view_of()
+    pdf.push_str("5 0 obj\n<< /Length ${sbytes.len} >>\nstream\n")
+    pdf.push_bytes(sbytes)
+    pdf.push_str("endstream\nendobj\n")
+    // 6..: ExtGState alpha objects
+    for i in 0..gs_alphas.len() {
+        let a = fmt_n(gs_alphas[i].to_f64() / 100.0)
+        offsets.push(pdf.len())
+        pdf.push_str("${6 + i} 0 obj\n<< /Type /ExtGState /ca $a /CA $a >>\nendobj\n")
+    }
+
+    let xref_pos = pdf.len()
+    let total_objs = offsets.len() + 1
+    pdf.push_str("xref\n0 $total_objs\n0000000000 65535 f \n")
+    for off in offsets {
+        let padded = "${10_000_000_000 + off}"
+        pdf.push_str("${padded[1..11]} 00000 n \n")
+    }
+    pdf.push_str("trailer\n<< /Size $total_objs /Root 1 0 R >>\nstartxref\n$xref_pos\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move pdf)
+}

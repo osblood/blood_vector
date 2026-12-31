@@ -1,0 +1,24 @@
+/// `hvector`: native vector graphics editor and headless CLI in Blood (port of VectorCraft).
+Package {
+    name: "hvector"
+    entry: "hvector.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "vec_geom", source: .Path { path: "../lib/vec_geom" } }
+        Dep { name: "vec_doc", source: .Path { path: "../lib/vec_doc" } }
+        Dep { name: "vec_render", source: .Path { path: "../lib/vec_render" } }
+        Dep { name: "vec_io", source: .Path { path: "../lib/vec_io" } }
+        Dep { name: "vec_engine", source: .Path { path: "../lib/vec_engine" } }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "poraui.core" }
+        Dep { name: "poraui.theme" }
+        Dep { name: "poraui" }
+        Dep { name: "poraui.scene" }
+        Dep { name: "poraui.capture", allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+        Dep { name: "ui_debug", allow_ffi: true }
+    ]
+}

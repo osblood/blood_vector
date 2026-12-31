@@ -1,0 +1,7 @@
+/// Vector document model: artboards, layers, groups, shapes, paints, gradients, strokes, text, swatches, and undo history.
+Package {
+    name: "vec_doc"
+    deps: [
+        Dep { name: "vec_geom", source: .Path { path: "../vec_geom" } }
+    ]
+}

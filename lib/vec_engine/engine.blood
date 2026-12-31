@@ -1,0 +1,686 @@
+/// Interactive editing session, tool enum, command registry, and JSON command execution.
+namespace vec_engine
+
+@derive(Copy, Eq, std.Json)
+pub enum Tool {
+    Select
+    Pen
+    Rect
+    Ellipse
+    Polygon
+    Star
+    Line
+    Text
+    Hand
+    Zoom
+}
+
+pub fn Tool.label(t: Tool) -> str {
+    match t {
+        .Select => "Select"
+        .Pen => "Pen"
+        .Rect => "Rectangle"
+        .Ellipse => "Ellipse"
+        .Polygon => "Polygon"
+        .Star => "Star"
+        .Line => "Line"
+        .Text => "Text"
+        .Hand => "Hand"
+        .Zoom => "Zoom"
+    }
+}
+
+pub fn Tool.shortcut(t: Tool) -> str {
+    match t {
+        .Select => "V"
+        .Pen => "P"
+        .Rect => "M"
+        .Ellipse => "L"
+        .Polygon => "G"
+        .Star => "S"
+        .Line => "\\"
+        .Text => "T"
+        .Hand => "H"
+        .Zoom => "Z"
+    }
+}
+
+@derive(std.Json)
+pub struct CommandSpec {
+    pub id: str
+    pub label: str
+    pub category: str
+    pub shortcut: str
+    pub description: str
+    pub params_doc: str
+}
+
+@derive(std.Json)
+pub struct CommandResult {
+    pub ok: bool
+    pub message: str
+    pub data_json: str = "{}"
+}
+
+pub fn CommandResult.success(message: str, data_json: str = "{}") -> CommandResult {
+    CommandResult { ok: true, message: message.clone(), data_json: data_json.clone() }
+}
+
+pub fn CommandResult.failure(message: str) -> CommandResult {
+    CommandResult { ok: false, message: message.clone(), data_json: "{}" }
+}
+
+@derive(std.Json)
+pub struct DocSummary {
+    pub title: str
+    pub artboards: u64
+    pub width: f64
+    pub height: f64
+    pub layers: u64
+    pub items: u64
+    pub selected: u64
+}
+
+pub struct Session {
+    pub doc: vec_doc.Document
+    pub history: vec_doc.History = vec_doc.History {}
+    pub selected: Vec<u64> = []
+    pub active_tool: Tool = .Select
+    pub zoom: f64 = 1.0
+    pub pan_x: f64 = 0.0
+    pub pan_y: f64 = 0.0
+    pub show_grid: bool = true
+    pub snap_to_grid: bool = false
+    pub grid_size: f64 = 20.0
+    pub status_msg: str = "Ready"
+}
+
+pub fn Session.new(doc: vec_doc.Document) -> Session {
+    Session { doc: doc.clone() }
+}
+
+pub fn Session.empty() -> Session {
+    Session { doc: vec_doc.Document.new() }
+}
+
+pub fn Session.summary(s: Session) -> DocSummary {
+    let ab = s.doc.primary_artboard()
+    DocSummary {
+        title: s.doc.title.clone()
+        artboards: s.doc.artboards.len()
+        width: ab.width
+        height: ab.height
+        layers: s.doc.layers.len()
+        items: s.doc.items.len()
+        selected: s.selected.len()
+    }
+}
+
+pub fn Session.is_selected(s: Session, id: u64) -> bool {
+    s.selected.contains(id)
+}
+
+pub fn Session.select_only(mut s: Session, id: u64) {
+    s.selected = [id]
+}
+
+pub fn Session.clear_selection(mut s: Session) {
+    s.selected = []
+}
+
+/// Complete catalog of commands supported by `Session.execute`, the desktop UI, and the CLI.
+pub fn list_commands() -> Vec<CommandSpec> {
+    [
+        CommandSpec { id: "doc.new", label: "New Document", category: "Document", shortcut: "Ctrl+N", description: "Create a blank document with one artboard", params_doc: "{title?, width?, height?, background?}" }
+        CommandSpec { id: "doc.demo_poster", label: "Load Dusk Poster", category: "Document", shortcut: "", description: "Load the multi-layer Dusk Poster showcase", params_doc: "{}" }
+        CommandSpec { id: "doc.demo_shapes", label: "Load Shapes Showcase", category: "Document", shortcut: "", description: "Load the Pathfinder & Shapes showcase", params_doc: "{}" }
+        CommandSpec { id: "doc.info", label: "Document Info", category: "Document", shortcut: "", description: "Return document dimensions, layer count, and item count", params_doc: "{}" }
+        CommandSpec { id: "doc.set_title", label: "Set Title", category: "Document", shortcut: "", description: "Update document title", params_doc: "{title}" }
+        CommandSpec { id: "doc.resize_artboard", label: "Resize Artboard", category: "Document", shortcut: "", description: "Resize active artboard", params_doc: "{width, height}" }
+        CommandSpec { id: "draw.rect", label: "Add Rectangle", category: "Draw", shortcut: "M", description: "Add a rectangle or rounded rectangle", params_doc: "{name?, x, y, w, h, rx?, ry?, fill?, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.ellipse", label: "Add Ellipse", category: "Draw", shortcut: "L", description: "Add an ellipse or circle", params_doc: "{name?, cx, cy, rx, ry?, fill?, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.polygon", label: "Add Polygon", category: "Draw", shortcut: "G", description: "Add a regular N-sided polygon", params_doc: "{name?, cx, cy, radius, sides?, rotation?, fill?, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.star", label: "Add Star", category: "Draw", shortcut: "S", description: "Add a star polygon", params_doc: "{name?, cx, cy, outer_r, inner_r?, points?, fill?, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.line", label: "Add Line", category: "Draw", shortcut: "\\", description: "Add a stroked line segment", params_doc: "{name?, x1, y1, x2, y2, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.path", label: "Add SVG Path", category: "Draw", shortcut: "P", description: "Add a Bezier path from an SVG d string", params_doc: "{name?, d, fill?, stroke?, stroke_width?}" }
+        CommandSpec { id: "draw.text", label: "Add Text", category: "Draw", shortcut: "T", description: "Add a vector text item", params_doc: "{name?, x, y, content, font_size?, bold?, fill?}" }
+        CommandSpec { id: "select.item", label: "Select Item", category: "Selection", shortcut: "", description: "Select an item by numeric id", params_doc: "{id, add?}" }
+        CommandSpec { id: "select.all", label: "Select All", category: "Selection", shortcut: "Ctrl+A", description: "Select all visible, unlocked items", params_doc: "{}" }
+        CommandSpec { id: "select.none", label: "Clear Selection", category: "Selection", shortcut: "Escape", description: "Deselect all items", params_doc: "{}" }
+        CommandSpec { id: "edit.undo", label: "Undo", category: "Edit", shortcut: "Ctrl+Z", description: "Undo the previous operation", params_doc: "{}" }
+        CommandSpec { id: "edit.redo", label: "Redo", category: "Edit", shortcut: "Ctrl+Shift+Z", description: "Redo the undone operation", params_doc: "{}" }
+        CommandSpec { id: "edit.delete", label: "Delete Selected", category: "Edit", shortcut: "Delete", description: "Delete selected items (or id)", params_doc: "{id?}" }
+        CommandSpec { id: "edit.duplicate", label: "Duplicate Selected", category: "Edit", shortcut: "Ctrl+D", description: "Duplicate selected items with offset", params_doc: "{dx?, dy?}" }
+        CommandSpec { id: "transform.translate", label: "Translate", category: "Transform", shortcut: "", description: "Translate selected items by dx, dy", params_doc: "{dx, dy}" }
+        CommandSpec { id: "transform.scale", label: "Scale", category: "Transform", shortcut: "", description: "Scale selected items around their center", params_doc: "{sx, sy?}" }
+        CommandSpec { id: "transform.rotate", label: "Rotate", category: "Transform", shortcut: "", description: "Rotate selected items in degrees around their center", params_doc: "{deg}" }
+        CommandSpec { id: "style.set_fill", label: "Set Fill", category: "Style", shortcut: "", description: "Set solid fill color or 'none' on selected items", params_doc: "{color}" }
+        CommandSpec { id: "style.set_stroke", label: "Set Stroke", category: "Style", shortcut: "", description: "Set stroke color and width on selected items", params_doc: "{color, width?}" }
+        CommandSpec { id: "style.set_opacity", label: "Set Opacity", category: "Style", shortcut: "", description: "Set item opacity (0..1)", params_doc: "{opacity}" }
+        CommandSpec { id: "arrange.bring_front", label: "Bring to Front", category: "Arrange", shortcut: "Ctrl+]", description: "Move selected item to top of stack", params_doc: "{}" }
+        CommandSpec { id: "arrange.send_back", label: "Send to Back", category: "Arrange", shortcut: "Ctrl+[", description: "Move selected item to bottom of stack", params_doc: "{}" }
+        CommandSpec { id: "arrange.align", label: "Align", category: "Arrange", shortcut: "", description: "Align selected items (left|center_x|right|top|center_y|bottom)", params_doc: "{mode}" }
+        CommandSpec { id: "path.union", label: "Pathfinder Union", category: "Pathfinder", shortcut: "", description: "Unite the first two selected shapes", params_doc: "{}" }
+        CommandSpec { id: "path.subtract", label: "Pathfinder Subtract", category: "Pathfinder", shortcut: "", description: "Subtract second selected shape from first", params_doc: "{}" }
+        CommandSpec { id: "path.intersect", label: "Pathfinder Intersect", category: "Pathfinder", shortcut: "", description: "Intersect the first two selected shapes", params_doc: "{}" }
+        CommandSpec { id: "path.exclude", label: "Pathfinder Exclude", category: "Pathfinder", shortcut: "", description: "XOR exclude the first two selected shapes", params_doc: "{}" }
+        CommandSpec { id: "path.offset", label: "Offset Path", category: "Pathfinder", shortcut: "", description: "Offset selected shape outline by delta", params_doc: "{delta}" }
+        CommandSpec { id: "layer.add", label: "Add Layer", category: "Layers", shortcut: "", description: "Add a new layer and make it active", params_doc: "{name?}" }
+        CommandSpec { id: "layer.toggle_visible", label: "Toggle Layer Visibility", category: "Layers", shortcut: "", description: "Show or hide a layer by id", params_doc: "{id}" }
+        CommandSpec { id: "layer.toggle_locked", label: "Toggle Layer Lock", category: "Layers", shortcut: "", description: "Lock or unlock a layer by id", params_doc: "{id}" }
+        CommandSpec { id: "view.zoom_in", label: "Zoom In", category: "View", shortcut: "Ctrl+=", description: "Increase canvas zoom", params_doc: "{}" }
+        CommandSpec { id: "view.zoom_out", label: "Zoom Out", category: "View", shortcut: "Ctrl+-", description: "Decrease canvas zoom", params_doc: "{}" }
+        CommandSpec { id: "view.zoom_reset", label: "Reset Zoom", category: "View", shortcut: "Ctrl+0", description: "Reset canvas zoom to 100% and center", params_doc: "{}" }
+        CommandSpec { id: "view.toggle_grid", label: "Toggle Grid", category: "View", shortcut: "Ctrl+'", description: "Show or hide the canvas grid", params_doc: "{}" }
+    ]
+}
+
+priv fn param_str(params_json: str, key: str, fallback: str) -> str {
+    let text = if params_json.trim().is_empty() { "{}" } else { params_json }
+    let bs = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bs.view_of())
+    c.str_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+priv fn param_f64(params_json: str, key: str, fallback: f64) -> f64 {
+    let text = if params_json.trim().is_empty() { "{}" } else { params_json }
+    let bs = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bs.view_of())
+    c.f64_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+priv fn param_u64(params_json: str, key: str, fallback: u64) -> u64 {
+    let text = if params_json.trim().is_empty() { "{}" } else { params_json }
+    let bs = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bs.view_of())
+    c.u64_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+priv fn param_bool(params_json: str, key: str, fallback: bool) -> bool {
+    let text = if params_json.trim().is_empty() { "{}" } else { params_json }
+    let bs = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bs.view_of())
+    c.bool_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+priv fn style_from_params(params_json: str, default_fill: str, default_stroke: str, default_sw: f64) -> vec_doc.Style {
+    let fill_s = param_str(params_json, "fill", default_fill)
+    let stroke_s = param_str(params_json, "stroke", default_stroke)
+    let sw = param_f64(params_json, "stroke_width", default_sw)
+    let op = std.f64.clamp(param_f64(params_json, "opacity", 1.0), 0.0, 1.0)
+    let fill = if vec_doc.Color.parse(fill_s) is .Some(c) { vec_doc.Paint.Solid { color: c } } else { vec_doc.Paint.None }
+    let stroke: Option<vec_doc.Stroke> = if vec_doc.Color.parse(stroke_s) is .Some(c) && sw > 0.0 {
+        .Some(vec_doc.Stroke.solid(c, sw))
+    } else {
+        .None
+    }
+    vec_doc.Style { fill, stroke, opacity: op }
+}
+
+priv fn Session.record_undo(mut s: Session, label: str, record: bool) {
+    if record { s.history.record(label, s.doc.clone()) }
+}
+
+priv fn Session.apply_boolean(mut s: Session, op: vec_geom.BoolOp, name: str, record: bool) -> CommandResult {
+    if s.selected.len() < 2 {
+        return CommandResult.failure("Pathfinder $name requires at least 2 selected shapes")
+    }
+    s.record_undo("Pathfinder $name", record)
+    if s.doc.boolean_items(s.selected[0], s.selected[1], op) is .Some(new_id) {
+        s.selected = [new_id]
+        s.status_msg = "Applied Pathfinder $name -> #$new_id"
+        return CommandResult.success(s.status_msg, "{\"id\":$new_id}")
+    }
+    CommandResult.failure("Pathfinder $name produced an empty path")
+}
+
+/// Execute a single command by ID and JSON parameter object.
+pub fn Session.execute(mut s: Session, cmd_id: str, params_json: str = "{}", record_history: bool = true) -> CommandResult {
+    match cmd_id {
+        "doc.new" => {
+            s.record_undo("New Document", record_history)
+            let title = param_str(params_json, "title", "Untitled")
+            let w = std.f64.max(16.0, param_f64(params_json, "width", 800.0))
+            let h = std.f64.max(16.0, param_f64(params_json, "height", 600.0))
+            s.doc = vec_doc.Document.new(title, w, h)
+            let bg_s = param_str(params_json, "background", "")
+            if vec_doc.Color.parse(bg_s) is .Some(c) { s.doc.artboards[0].background = c }
+            s.selected = []
+            s.status_msg = "Created ${s.doc.title} (${vec_geom.fmt_num(w, 0)}x${vec_geom.fmt_num(h, 0)})"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.demo_poster" => {
+            s.record_undo("Load Dusk Poster", record_history)
+            s.doc = vec_doc.Document.demo_poster()
+            s.selected = []
+            s.status_msg = "Loaded Dusk Poster (${s.doc.items.len()} objects)"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.demo_shapes" => {
+            s.record_undo("Load Shapes Showcase", record_history)
+            s.doc = vec_doc.Document.demo_shapes()
+            s.selected = []
+            s.status_msg = "Loaded Vector Shapes Showcase"
+            CommandResult.success(s.status_msg.clone(), std.json.encode(s.summary()))
+        }
+        "doc.info" => {
+            CommandResult.success("Document info", std.json.encode(s.summary()))
+        }
+        "doc.set_title" => {
+            let title = param_str(params_json, "title", "")
+            if title.is_empty() { return CommandResult.failure("Missing title parameter") }
+            s.record_undo("Rename Document", record_history)
+            s.doc.title = title.clone()
+            s.status_msg = "Renamed document to $title"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "doc.resize_artboard" => {
+            let w = std.f64.max(16.0, param_f64(params_json, "width", s.doc.primary_artboard().width))
+            let h = std.f64.max(16.0, param_f64(params_json, "height", s.doc.primary_artboard().height))
+            s.record_undo("Resize Artboard", record_history)
+            if !s.doc.artboards.is_empty() {
+                let idx = std.num.min(s.doc.active_artboard, s.doc.artboards.len() - 1)
+                s.doc.artboards[idx].width = w
+                s.doc.artboards[idx].height = h
+            }
+            s.status_msg = "Resized artboard to ${vec_geom.fmt_num(w, 0)}x${vec_geom.fmt_num(h, 0)}"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "draw.rect" => {
+            s.record_undo("Add Rectangle", record_history)
+            let x = param_f64(params_json, "x", 120.0)
+            let y = param_f64(params_json, "y", 100.0)
+            let w = std.f64.max(1.0, param_f64(params_json, "w", 160.0))
+            let h = std.f64.max(1.0, param_f64(params_json, "h", 110.0))
+            let rx = param_f64(params_json, "rx", 0.0)
+            let ry = param_f64(params_json, "ry", rx)
+            let name = param_str(params_json, "name", "Rectangle ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "#e8573f", "#1e293b", 2.0)
+            let id = s.doc.add_item(name, .Rect { x, y, w, h, rx, ry }, style)
+            s.selected = [id]
+            s.status_msg = "Added Rectangle #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.ellipse" => {
+            s.record_undo("Add Ellipse", record_history)
+            let cx = param_f64(params_json, "cx", 300.0)
+            let cy = param_f64(params_json, "cy", 220.0)
+            let rx = std.f64.max(1.0, param_f64(params_json, "rx", 65.0))
+            let ry = std.f64.max(1.0, param_f64(params_json, "ry", rx))
+            let name = param_str(params_json, "name", "Ellipse ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "#14b8a6", "#0f766e", 2.0)
+            let id = s.doc.add_item(name, .Ellipse { cx, cy, rx, ry }, style)
+            s.selected = [id]
+            s.status_msg = "Added Ellipse #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.polygon" => {
+            s.record_undo("Add Polygon", record_history)
+            let cx = param_f64(params_json, "cx", 360.0)
+            let cy = param_f64(params_json, "cy", 240.0)
+            let radius = std.f64.max(2.0, param_f64(params_json, "radius", 68.0))
+            let sides = std.num.max(3u64, param_u64(params_json, "sides", 6))
+            let rot = param_f64(params_json, "rotation", -90.0)
+            let name = param_str(params_json, "name", "Polygon ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "#3b82f6", "#1d4ed8", 2.0)
+            let id = s.doc.add_item(name, .Polygon { cx, cy, radius, sides, rotation_deg: rot }, style)
+            s.selected = [id]
+            s.status_msg = "Added Polygon #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.star" => {
+            s.record_undo("Add Star", record_history)
+            let cx = param_f64(params_json, "cx", 280.0)
+            let cy = param_f64(params_json, "cy", 260.0)
+            let outer_r = std.f64.max(2.0, param_f64(params_json, "outer_r", 70.0))
+            let inner_r = std.f64.max(1.0, param_f64(params_json, "inner_r", outer_r * 0.42))
+            let points = std.num.max(3u64, param_u64(params_json, "points", 5))
+            let name = param_str(params_json, "name", "Star ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "#ffb347", "#b45309", 2.0)
+            let id = s.doc.add_item(name, .Star { cx, cy, outer_r, inner_r, points }, style)
+            s.selected = [id]
+            s.status_msg = "Added Star #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.line" => {
+            s.record_undo("Add Line", record_history)
+            let x1 = param_f64(params_json, "x1", 80.0)
+            let y1 = param_f64(params_json, "y1", 320.0)
+            let x2 = param_f64(params_json, "x2", 320.0)
+            let y2 = param_f64(params_json, "y2", 180.0)
+            let name = param_str(params_json, "name", "Line ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "none", "#1e293b", 3.0)
+            let id = s.doc.add_item(name, .Line { x1, y1, x2, y2 }, style)
+            s.selected = [id]
+            s.status_msg = "Added Line #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.path" => {
+            let d_str = param_str(params_json, "d", "M100 100 C160 40 240 160 300 100")
+            let path = vec_geom.Path.parse_svg_d(d_str)
+            if path.is_empty() { return CommandResult.failure("Path d produced no segments") }
+            s.record_undo("Add Path", record_history)
+            let name = param_str(params_json, "name", "Path ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "none", "#7b2d8e", 3.0)
+            let id = s.doc.add_item(name, .Path { path }, style)
+            s.selected = [id]
+            s.status_msg = "Added Path #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "draw.text" => {
+            s.record_undo("Add Text", record_history)
+            let x = param_f64(params_json, "x", 80.0)
+            let y = param_f64(params_json, "y", 140.0)
+            let content = param_str(params_json, "content", "VECTOR")
+            let font_size = std.f64.max(6.0, param_f64(params_json, "font_size", 36.0))
+            let bold = param_bool(params_json, "bold", true)
+            let name = param_str(params_json, "name", "Text ${s.doc.items.len() + 1}")
+            let style = style_from_params(params_json, "#1e293b", "none", 0.0)
+            let id = s.doc.add_item(name, .Text { x, y, content, font_size, bold }, style)
+            s.selected = [id]
+            s.status_msg = "Added Text #$id"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "select.item" => {
+            let id = param_u64(params_json, "id", 0)
+            if s.doc.find_item_idx(id) is .None { return CommandResult.failure("Item #$id not found") }
+            let add = param_bool(params_json, "add", false)
+            if add { if !s.selected.contains(id) { s.selected.push(id) } } else { s.selected = [id] }
+            s.status_msg = "Selected item #$id"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "select.all" => {
+            let all: Vec<u64> = []
+            for item in s.doc.items {
+                if item.visible && !item.locked && s.doc.layer_visible(item.layer_id) && !s.doc.layer_locked(item.layer_id) {
+                    all.push(item.id)
+                }
+            }
+            s.selected = all
+            s.status_msg = "Selected ${s.selected.len()} items"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "select.none" => {
+            s.selected = []
+            s.status_msg = "Selection cleared"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "edit.undo" => {
+            if s.history.undo(s.doc.clone()) is .Some((lbl, prev)) {
+                s.doc = prev
+                s.selected = []
+                s.status_msg = "Undid $lbl"
+                return CommandResult.success(s.status_msg.clone())
+            }
+            CommandResult.failure("Nothing to undo")
+        }
+        "edit.redo" => {
+            if s.history.redo(s.doc.clone()) is .Some((lbl, next)) {
+                s.doc = next
+                s.selected = []
+                s.status_msg = "Redid $lbl"
+                return CommandResult.success(s.status_msg.clone())
+            }
+            CommandResult.failure("Nothing to redo")
+        }
+        "edit.delete" => {
+            let explicit = param_u64(params_json, "id", 0)
+            let targets: Vec<u64> = if explicit > 0 { [explicit] } else { s.selected.clone() }
+            if targets.is_empty() { return CommandResult.failure("Nothing selected to delete") }
+            s.record_undo("Delete", record_history)
+            let count: u64 = 0
+            for id in targets { if s.doc.remove_item(id) { count += 1 } }
+            s.selected = []
+            s.status_msg = "Deleted $count item(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "edit.duplicate" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to duplicate") }
+            let dx = param_f64(params_json, "dx", 20.0)
+            let dy = param_f64(params_json, "dy", 20.0)
+            s.record_undo("Duplicate", record_history)
+            let created: Vec<u64> = []
+            for id in s.selected {
+                if s.doc.duplicate_item(id, dx, dy) is .Some(nid) { created.push(nid) }
+            }
+            s.selected = created
+            s.status_msg = "Duplicated ${s.selected.len()} item(s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "transform.translate" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to translate") }
+            let dx = param_f64(params_json, "dx", 0.0)
+            let dy = param_f64(params_json, "dy", 0.0)
+            s.record_undo("Translate", record_history)
+            let tf = vec_geom.Affine.translate(dx, dy)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    s.doc.items[i].transform = tf.mul(s.doc.items[i].transform)
+                }
+            }
+            s.status_msg = "Translated by (${vec_geom.fmt_num(dx, 1)}, ${vec_geom.fmt_num(dy, 1)})"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "transform.scale" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to scale") }
+            let sx = param_f64(params_json, "sx", 1.1)
+            let sy = param_f64(params_json, "sy", sx)
+            s.record_undo("Scale", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let ctr = s.doc.items[i].bounds().center()
+                    let tf = vec_geom.Affine.scale_at(sx, sy, ctr)
+                    s.doc.items[i].transform = tf.mul(s.doc.items[i].transform)
+                }
+            }
+            s.status_msg = "Scaled by (${vec_geom.fmt_num(sx, 2)}, ${vec_geom.fmt_num(sy, 2)})"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "transform.rotate" => {
+            if s.selected.is_empty() { return CommandResult.failure("Nothing selected to rotate") }
+            let deg = param_f64(params_json, "deg", 15.0)
+            s.record_undo("Rotate", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let ctr = s.doc.items[i].bounds().center()
+                    let tf = vec_geom.Affine.rotate_at(deg, ctr)
+                    s.doc.items[i].transform = tf.mul(s.doc.items[i].transform)
+                }
+            }
+            s.status_msg = "Rotated ${vec_geom.fmt_num(deg, 1)} deg"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "style.set_fill" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let col_s = param_str(params_json, "color", "#e8573f")
+            let paint = if col_s == "none" { vec_doc.Paint.None }
+                else if vec_doc.Color.parse(col_s) is .Some(c) { vec_doc.Paint.Solid { color: c } }
+                else { return CommandResult.failure("Invalid color: $col_s") }
+            s.record_undo("Set Fill", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.fill = paint.clone() }
+            }
+            s.status_msg = "Set fill to $col_s"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "style.set_stroke" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let col_s = param_str(params_json, "color", "#1e293b")
+            let width = param_f64(params_json, "width", 2.0)
+            s.record_undo("Set Stroke", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    if col_s == "none" || width <= 0.0 {
+                        s.doc.items[i].style.stroke = .None
+                    } else if vec_doc.Color.parse(col_s) is .Some(c) {
+                        s.doc.items[i].style.stroke = .Some(vec_doc.Stroke.solid(c, width))
+                    }
+                }
+            }
+            s.status_msg = "Updated stroke ($col_s, ${vec_geom.fmt_num(width, 1)} px)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "style.set_opacity" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            let op = std.f64.clamp(param_f64(params_json, "opacity", 1.0), 0.0, 1.0)
+            s.record_undo("Set Opacity", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) { s.doc.items[i].style.opacity = op }
+            }
+            s.status_msg = "Set opacity to ${(op * 100.0 + 0.5).to_u64()}%"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "arrange.bring_front" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            s.record_undo("Bring to Front", record_history)
+            let _ = s.doc.bring_to_front(s.selected[0])
+            s.status_msg = "Brought item to front"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "arrange.send_back" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item first") }
+            s.record_undo("Send to Back", record_history)
+            let _ = s.doc.send_to_back(s.selected[0])
+            s.status_msg = "Sent item to back"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "arrange.align" => {
+            let mode_s = param_str(params_json, "mode", "center_x")
+            let mode = match mode_s {
+                "left" => vec_doc.AlignMode.Left
+                "center_x" => vec_doc.AlignMode.CenterX
+                "right" => vec_doc.AlignMode.Right
+                "top" => vec_doc.AlignMode.Top
+                "center_y" => vec_doc.AlignMode.CenterY
+                "bottom" => vec_doc.AlignMode.Bottom
+                _ => return CommandResult.failure("Unknown align mode: $mode_s")
+            }
+            s.record_undo("Align $mode_s", record_history)
+            let n = s.doc.align_items(s.selected.view_of(), mode)
+            s.status_msg = "Aligned $n item(s) ($mode_s)"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "path.union" => s.apply_boolean(.Union, "Union", record_history)
+        "path.subtract" => s.apply_boolean(.Subtract, "Subtract", record_history)
+        "path.intersect" => s.apply_boolean(.Intersect, "Intersect", record_history)
+        "path.exclude" => s.apply_boolean(.Exclude, "Exclude", record_history)
+        "path.offset" => {
+            if s.selected.is_empty() { return CommandResult.failure("Select an item to offset") }
+            let delta = param_f64(params_json, "delta", 8.0)
+            s.record_undo("Offset Path", record_history)
+            for id in s.selected {
+                if s.doc.find_item_idx(id) is .Some(i) {
+                    let wp = s.doc.items[i].world_path()
+                    let off = vec_geom.path_offset(wp, delta)
+                    s.doc.items[i].kind = .Path { path: off }
+                    s.doc.items[i].transform = vec_geom.Affine.identity()
+                }
+            }
+            s.status_msg = "Offset path by ${vec_geom.fmt_num(delta, 1)} px"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "layer.add" => {
+            s.record_undo("Add Layer", record_history)
+            let name = param_str(params_json, "name", "Layer ${s.doc.layers.len() + 1}")
+            let id = s.doc.add_layer(name.clone())
+            s.status_msg = "Added $name (#$id)"
+            CommandResult.success(s.status_msg.clone(), "{\"id\":$id}")
+        }
+        "layer.toggle_visible" => {
+            let id = param_u64(params_json, "id", s.doc.active_layer)
+            let .Some(i) = s.doc.find_layer_idx(id) else { return CommandResult.failure("Layer #$id not found") }
+            s.record_undo("Toggle Layer Visibility", record_history)
+            s.doc.layers[i].visible = !s.doc.layers[i].visible
+            s.status_msg = "${s.doc.layers[i].name}: ${if s.doc.layers[i].visible { "visible" } else { "hidden" }}"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "layer.toggle_locked" => {
+            let id = param_u64(params_json, "id", s.doc.active_layer)
+            let .Some(i) = s.doc.find_layer_idx(id) else { return CommandResult.failure("Layer #$id not found") }
+            s.record_undo("Toggle Layer Lock", record_history)
+            s.doc.layers[i].locked = !s.doc.layers[i].locked
+            s.status_msg = "${s.doc.layers[i].name}: ${if s.doc.layers[i].locked { "locked" } else { "unlocked" }}"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.zoom_in" => {
+            s.zoom = std.f64.clamp(s.zoom * 1.25, 0.25, 8.0)
+            s.status_msg = "Zoom ${(s.zoom * 100.0 + 0.5).to_u64()}%"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.zoom_out" => {
+            s.zoom = std.f64.clamp(s.zoom / 1.25, 0.25, 8.0)
+            s.status_msg = "Zoom ${(s.zoom * 100.0 + 0.5).to_u64()}%"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.zoom_reset" => {
+            s.zoom = 1.0
+            s.pan_x = 0.0
+            s.pan_y = 0.0
+            s.status_msg = "Zoom 100%"
+            CommandResult.success(s.status_msg.clone())
+        }
+        "view.toggle_grid" => {
+            s.show_grid = !s.show_grid
+            s.status_msg = if s.show_grid { "Grid enabled" } else { "Grid hidden" }
+            CommandResult.success(s.status_msg.clone())
+        }
+        _ => CommandResult.failure("Unknown command: $cmd_id")
+    }
+}
+
+/// Execute a JSON array of `[{"cmd": "...", "params": {...}}, ...]` as a single undoable batch.
+pub fn Session.execute_batch(mut s: Session, batch_json: str) -> CommandResult {
+    let bs = std.bytes.of_str(batch_json)
+    let cur = std.json.Cursor.new(bs.view_of())
+    let before = s.doc.clone()
+    let ran: u64 = 0
+    loop {
+        let elem = cur.next_elem() catch {
+            e => {
+                s.doc = before
+                return CommandResult.failure("Batch JSON error: ${e.format()}")
+            }
+        }
+        let .Some(item) = elem else { break }
+        let cmd_id = item.str_or("cmd", "") catch {
+            e => {
+                s.doc = before
+                return CommandResult.failure("Batch entry #$ran invalid cmd: ${e.format()}")
+            }
+        }
+        if cmd_id.is_empty() {
+            s.doc = before
+            return CommandResult.failure("Batch entry #$ran missing 'cmd'")
+        }
+        let params_raw = "{}"
+        let p_opt = item.opt_field("params") catch {
+            e => {
+                s.doc = before
+                return CommandResult.failure("Batch entry #$ran invalid params: ${e.format()}")
+            }
+        }
+        if p_opt is .Some(pc) {
+            let rb = pc.raw() catch {
+                e => {
+                    s.doc = before
+                    return CommandResult.failure("Batch entry #$ran unreadable params: ${e.format()}")
+                }
+            }
+            params_raw = std.text.from_utf8_slice(rb) catch {
+                std.Malformed { .. } => {
+                    s.doc = before
+                    return CommandResult.failure("Batch entry #$ran params not UTF-8")
+                }
+            }
+        }
+        let res = s.execute(cmd_id, params_raw, false)
+        if !res.ok {
+            s.doc = before
+            return CommandResult.failure("Batch failed at #$ran ($cmd_id): ${res.message}")
+        }
+        ran += 1
+    }
+    if ran > 0 { s.history.record("Batch ($ran cmds)", before) }
+    s.status_msg = "Executed batch of $ran command(s)"
+    CommandResult.success(s.status_msg, "{\"ran\":$ran}")
+}
