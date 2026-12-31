@@ -1,0 +1,275 @@
+/// Desktop menu bar, popover menus, compact PoraUI control helpers, and keyboard shortcuts for `hvector_ui`.
+namespace hvector_ui
+
+/// One line of a dropdown menu. An empty label renders as a horizontal separator.
+pub struct MenuItem {
+    pub label: str = ""
+    pub hint: str = ""
+    pub act: Msg = .NoOp
+    pub off: bool = false
+}
+
+pub const MENUS: [str; 6] = ["File", "Edit", "Object", "Path", "Effect", "View"]
+const MENU_W: f32 = 56.0
+
+/// Reserve room at the left of the header for macOS traffic-light window buttons.
+pub fn window_buttons() -> f32 { if std.os.macos() { 84.0 } else { 12.0 } }
+
+/// Compact PoraUI button preset matching the studio chrome.
+fn studio_btn(variant: poraui.core.Variant, icon: Option<poraui.theme.IconName> = .None, full_width: bool = false, disabled: bool = false) -> poraui.Button {
+    poraui.Button {
+        variant
+        size: .Sm
+        radius: .Md
+        min_height: 28.0
+        inset: .Some(10.0)
+        icon
+        icon_gap: 6.0
+        full_width
+        disabled
+    }
+}
+
+/// Compact square icon-only PoraUI button preset.
+pub fn icon_btn(variant: poraui.core.Variant, icon: poraui.theme.IconName, disabled: bool = false) -> poraui.Button {
+    poraui.Button {
+        variant
+        size: .Sm
+        radius: .Md
+        min_height: 28.0
+        icon: .Some(icon)
+        icon_only: true
+        disabled
+    }
+}
+
+/// Label, PoraUI slider, and right-aligned numeric readout on one compact line.
+pub fn slim_slider(mut v: ui.View<Msg>, key: str, label: str, value: f32, t: poraui.theme.Theme, min: f32, max: f32, step: f32, label_w: f32, width: f32, disabled: bool = false, send: (f32) -> Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.row("name", ui.Box { w: .Fixed(label_w), align: .Center }) { mut v =>
+            poraui.text(mut v, "l", label, t, poraui.Text { size: 12.0, muted: disabled })
+        }
+        poraui.slider(mut v, "s", label, value, t, poraui.Slider { min, max, step, width, show_label: false, disabled }) { x => send(x) }
+        let shown = if step < 1.0 { "${(value * 100.0).round() / 100.0}" } else { "${value.round().to_i32()}" }
+        v.row("value", ui.Box { w: .Fixed(38.0), align: .Center, justify: .End }) { mut v =>
+            poraui.text(mut v, "n", shown, t, poraui.Text { size: 12.0, muted: true })
+        }
+    }
+}
+
+/// Left-aligned row button used inside dropdown menus and the file browser sidebar.
+pub fn line_button(mut v: ui.View<Msg>, key: str, t: poraui.theme.Theme, icon: Option<poraui.theme.IconName>, label: str, hint: str, off: bool, act: Msg) {
+    let over = poraui.core.RgbaColor { r: t.accent.r, g: t.accent.g, b: t.accent.b, a: 0.14 }
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(26.0), style: v.style(ui.Style { opacity: if off { 0.4 } else { 1.0 } }) }) { mut v =>
+        v.row("face", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+            if icon is .Some(name) { poraui.pora_icon(mut v, "ic", name, 15.0, t.muted, "") }
+            poraui.text(mut v, "label", label, t, poraui.Text { size: 12.5 })
+            v.spacer("s", .Fill, .Hug)
+            if !hint.is_empty() { poraui.text(mut v, "hint", hint, t, poraui.Text { size: 11.0, muted: true }) }
+        }
+        if !off {
+            let clear = ui.Color.clear()
+            let st = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), hover_bg: .Some(poraui.ink(over)), radius: 5.0, pad: ui.Insets.zero() })
+            v.button_box("hit", label, .Fill, .Fill, st, act.clone())
+        }
+    }
+}
+
+priv fn go(label: str, act: Msg, hint: str = "", off: bool = false) -> MenuItem {
+    MenuItem { label: label.clone(), hint: hint.clone(), act: act.clone(), off }
+}
+priv fn run(label: str, id: str, off: bool = false, params: str = "{}", hint: str = "") -> MenuItem {
+    go(label, .RunCmd { id: id.clone(), params: params.clone() }, hint, off)
+}
+priv fn line() -> MenuItem { MenuItem {} }
+
+/// Populate each desktop menu based on current selection and history state.
+pub fn menu_items(s: Model, menu: u64) -> Vec<MenuItem> {
+    let has_sel = !s.session.selected.is_empty()
+    let has_two = s.session.selected.len() >= 2
+    let has_three = s.session.selected.len() >= 3
+    match menu {
+        // File
+        0 => [
+            go("New Document…", .OpenModal { kind: .NewDoc }, "⌘N"),
+            go("Open…", .OpenModal { kind: .OpenFile }, "⌘O"),
+            line(),
+            go("Save", .RequestSave, "⌘S"),
+            go("Save As…", .OpenModal { kind: .SaveFile }, "⇧⌘S"),
+            go("Export As…", .OpenModal { kind: .ExportFile }, "⌥⇧⌘S"),
+            line(),
+            go("Open Neon Drive Demo", .LoadDemo { preset: "neon" }),
+            go("Open Radial Mandala Demo", .LoadDemo { preset: "mandala" }),
+            go("Open Live Blends Demo", .LoadDemo { preset: "ribbons" }),
+        ]
+        // Edit
+        1 => [
+            go("Undo", .Undo, "⌘Z", !s.session.history.can_undo()),
+            go("Redo", .Redo, "⇧⌘Z", !s.session.history.can_redo()),
+            line(),
+            go("Duplicate", .DuplicateSelected, "⌘D", !has_sel),
+            go("Delete", .DeleteSelected, "⌫", !has_sel),
+            line(),
+            run("Select All", "select.all", s.session.doc.items.is_empty(), "{}", "⌘A"),
+            go("Deselect", .ClearSelection, "Esc", !has_sel),
+            line(),
+            go("Command Palette…", .OpenPalette, "⌘K"),
+        ]
+        // Object
+        2 => [
+            go("Insert Rectangle", .InsertShape { kind: "rect" }),
+            go("Insert Ellipse", .InsertShape { kind: "ellipse" }),
+            go("Insert Polygon", .InsertShape { kind: "polygon" }),
+            go("Insert Star", .InsertShape { kind: "star" }),
+            go("Insert Bezier Curve", .InsertShape { kind: "path" }),
+            go("Insert Text", .InsertShape { kind: "text" }),
+            line(),
+            run("Group", "object.group", !has_two, "{}", "⌘G"),
+            run("Ungroup", "object.ungroup", !has_sel, "{}", "⇧⌘G"),
+            line(),
+            run("Make Clipping Mask", "object.make_clip_mask", !has_two),
+            run("Release Clipping Mask", "object.release_clip_mask", !has_sel),
+            line(),
+            run("Flip Horizontal", "transform.flip_h", !has_sel),
+            run("Flip Vertical", "transform.flip_v", !has_sel),
+            go("Rotate +15°", .Rotate { deg: 15.0 }, "", !has_sel),
+            go("Rotate -15°", .Rotate { deg: -15.0 }, "", !has_sel),
+            line(),
+            go("Align Left", .Align { mode: "left" }, "", !has_sel),
+            go("Align Center X", .Align { mode: "center_x" }, "", !has_sel),
+            go("Align Right", .Align { mode: "right" }, "", !has_sel),
+            run("Distribute Horizontally", "arrange.distribute_h", !has_three),
+        ]
+        // Path
+        3 => [
+            go("Unite (Union)", .BooleanOp { op: "union" }, "", !has_two),
+            go("Subtract", .BooleanOp { op: "subtract" }, "", !has_two),
+            go("Intersect", .BooleanOp { op: "intersect" }, "", !has_two),
+            go("Exclude (XOR)", .BooleanOp { op: "exclude" }, "", !has_two),
+            line(),
+            go("Offset Path (+8px)", .OffsetSelected, "", !has_sel),
+            run("Convert to Path", "path.convert_to_path", !has_sel),
+            run("Outline Stroke", "path.outline_stroke", !has_sel),
+            run("Reverse Path Direction", "path.reverse", !has_sel),
+        ]
+        // Effect
+        4 => [
+            go("Create Live Blend", .ApplyLiveBlend, "", !has_two),
+            go("Radial Repeat (Mandala)", .ApplyRadialRepeat, "", !has_sel),
+            go("Grid Repeat", .ApplyGridRepeat, "", !has_sel),
+            go("Apply Envelope Warp", .ApplyEnvelopeWarp, "", !has_sel),
+            line(),
+            go("Toggle Outer Glow", .SetOuterGlowEnabled { enabled: true }, "", !has_sel),
+            go("Toggle Drop Shadow", .SetDropShadowEnabled { enabled: true }, "", !has_sel),
+            line(),
+            go("Add Artboard", .RunCmd { id: "artboard.add", params: "{}" }),
+            go("Duplicate Artboard", .RunCmd { id: "artboard.duplicate", params: "{}" }),
+        ]
+        // View
+        _ => [
+            go("Zoom In", .ZoomIn, "⌘+"),
+            go("Zoom Out", .ZoomOut, "⌘−"),
+            go("Reset Zoom (100%)", .ZoomReset, "⌘0"),
+            line(),
+            go(if s.session.show_grid { "Hide Grid" } else { "Show Grid" }, .ToggleGrid),
+            go(if s.session.snap_to_grid { "Disable Snap to Grid" } else { "Enable Snap to Grid" }, .ToggleSnap),
+            go(if s.session.smart_guides { "Hide Smart Guides" } else { "Show Smart Guides" }, .ToggleSmartGuides),
+            line(),
+            go("Command Palette…", .OpenPalette, "⌘K"),
+            go(if s.dark { "Light Appearance" } else { "Dark Appearance" }, .ToggleTheme),
+        ]
+    }
+}
+
+/// Draw the top-level menu bar buttons (`File`, `Edit`, `Object`, `Path`, `Effect`, `View`).
+pub fn draw_menu_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.row("menus", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        for i in 0..MENUS.len() {
+            let open = s.menu == .Some(i)
+            let st = v.style(ui.Style {
+                bg: .Some(if open { poraui.ink(t.default) } else { ui.Color.clear() })
+                hover_bg: .Some(poraui.ink(t.default))
+                color: .Some(poraui.ink(t.foreground))
+                radius: 6.0
+                pad: ui.Insets.zero()
+                font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, align: .Center }
+            })
+            v.button_box("menu_${MENUS[i]}", MENUS[i], .Fixed(MENU_W), .Fixed(28.0), st, .ToggleMenu { idx: i })
+        }
+    }
+}
+
+/// Draw the active dropdown menu using `poraui.popover` anchored below the clicked menu button.
+pub fn draw_open_menu(s: Model, mut v: ui.View<Msg>) {
+    let .Some(menu) = s.menu else { return }
+    let t = s.theme
+    let items = menu_items(s, menu)
+    let high: f32 = 12.0
+    for it in items { high += if it.label.is_empty() { 9.0 } else { 26.0 } }
+    let anchor = ui.Rect { x: window_buttons() + MENU_W * menu.to_f32(), y: 9.0, w: MENU_W, h: 28.0 }
+    let tall = std.f32.min(high, v.vp().h - 70.0)
+    poraui.popover(mut v, "menu_open", t, poraui.Popover { anchor, width: 256.0, height: tall, padding: 6.0, offset: 4.0 }, .CloseMenu) { mut v =>
+        v.scroll("items", ui.Box { w: .Fill, h: .Fixed(tall - 12.0) }) { mut v =>
+            for i in 0..items.len() {
+                let it = items[i]
+                if it.label.is_empty() {
+                    v.col("gap_$i", ui.Box { w: .Fill, h: .Fixed(9.0), justify: .Center }) { mut v =>
+                        poraui.separator(mut v, "line", .Horizontal, t)
+                    }
+                } else {
+                    line_button(mut v, "item_$i", t, .None, it.label, it.hint, it.off, .PickMenu { menu, idx: i })
+                }
+            }
+        }
+    }
+}
+
+priv fn hot(mut v: ui.View<Msg>, ch: u8, act: Msg) { v.key(.Char { ch: ch.to_u32() }, ui.Mods {}, act.clone()) }
+priv fn hot_cmd(mut v: ui.View<Msg>, ch: u8, act: Msg, shift: bool = false) { v.key(.Char { ch: ch.to_u32() }, ui.Mods { cmd: true, shift }, act.clone()) }
+
+/// Studio keyboard shortcuts (suppressed while a modal, command palette, or menu is open).
+pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
+    if s.modal != .None || s.palette.overlay.open || s.menu.is_some() { return }
+    // Tool shortcuts
+    hot(mut v, 'v', .SelectTool { tool: .Select })
+    hot(mut v, 'a', .SelectTool { tool: .DirectSelect })
+    hot(mut v, 'p', .SelectTool { tool: .Pen })
+    hot(mut v, 'n', .SelectTool { tool: .Pencil })
+    hot(mut v, 'r', .SelectTool { tool: .Rect })
+    hot(mut v, 'e', .SelectTool { tool: .Ellipse })
+    hot(mut v, 'y', .SelectTool { tool: .Polygon })
+    hot(mut v, 's', .SelectTool { tool: .Star })
+    hot(mut v, 'l', .SelectTool { tool: .Line })
+    hot(mut v, 't', .SelectTool { tool: .Text })
+    hot(mut v, 'd', .SelectTool { tool: .Dimension })
+    hot(mut v, 'i', .SelectTool { tool: .Eyedropper })
+    hot(mut v, 'h', .SelectTool { tool: .Hand })
+    hot(mut v, 'z', .SelectTool { tool: .Zoom })
+    hot(mut v, 'x', .SwapFillStroke)
+
+    // File & Edit Cmd shortcuts
+    hot_cmd(mut v, 'n', .OpenModal { kind: .NewDoc })
+    hot_cmd(mut v, 'o', .OpenModal { kind: .OpenFile })
+    hot_cmd(mut v, 's', .RequestSave)
+    hot_cmd(mut v, 's', .OpenModal { kind: .SaveFile }, true)
+    let s_key: u8 = 's'
+    v.key(.Char { ch: s_key.to_u32() }, ui.Mods { cmd: true, shift: true, opt: true }, .OpenModal { kind: .ExportFile })
+    hot_cmd(mut v, 'z', .Undo)
+    hot_cmd(mut v, 'z', .Redo, true)
+    hot_cmd(mut v, 'd', .DuplicateSelected)
+    hot_cmd(mut v, 'a', .RunCmd { id: "select.all", params: "{}" })
+    hot_cmd(mut v, 'g', .RunCmd { id: "object.group", params: "{}" })
+    hot_cmd(mut v, 'g', .RunCmd { id: "object.ungroup", params: "{}" }, true)
+    hot_cmd(mut v, 'k', .OpenPalette)
+    hot_cmd(mut v, '=', .ZoomIn)
+    hot_cmd(mut v, '+', .ZoomIn, true)
+    hot_cmd(mut v, '-', .ZoomOut)
+    hot_cmd(mut v, '0', .ZoomReset)
+
+    if !s.session.selected.is_empty() {
+        v.key(.Backspace, ui.Mods {}, .DeleteSelected)
+        v.key(.Delete, ui.Mods {}, .DeleteSelected)
+        v.key(.Escape, ui.Mods {}, .ClearSelection)
+    }
+}

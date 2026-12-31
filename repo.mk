@@ -34,15 +34,10 @@ test-ui: ui ## Run hostless PoraUI harness tests for hvector_ui
 
 snap: ui ## Capture headless full-resolution GPU-textured PNG screenshots of key editor scenes
 	@mkdir -p target/snaps
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene canvas --theme dark --size 1280x800 --snap target/snaps/canvas.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene canvas_light --theme light --size 1280x800 --snap target/snaps/canvas_light.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene fx_panel --theme dark --size 1280x800 --snap target/snaps/fx_panel.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene mandala --theme dark --size 1280x800 --snap target/snaps/mandala.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene shapes --theme dark --size 1280x800 --snap target/snaps/shapes.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene layers --theme dark --size 1280x800 --snap target/snaps/layers.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene export_modal --theme dark --size 1280x800 --snap target/snaps/export_modal.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene empty --theme dark --size 1280x800 --snap target/snaps/empty.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty.png", "target/snaps/canvas.png", "target/snaps/canvas_light.png", "target/snaps/fx_panel.png", "target/snaps/mandala.png", "target/snaps/shapes.png", "target/snaps/layers.png", "target/snaps/export_modal.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
+	@for s in canvas menu color fx_panel mandala shapes layers export_modal open_modal empty; do \
+	  for th in dark light; do echo "$$s $$th"; done; \
+	done | xargs -P 4 -L 1 sh -c '$(wildcard $(UI_HOME)/bin/ui-run) target/hvector_ui --scene $$0 --theme $$1 --size 1280x820 --snap target/snaps/$${0}_$$1.png'
+	@python3 -c 'import pathlib, struct; files = [f"target/snaps/{s}_{t}.png" for s in ("canvas","menu","color","fx_panel","mandala","shapes","layers","export_modal","open_modal","empty") for t in ("dark","light")]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
 
 docs-check: ## Validate manual chapter ordering with hdocs
 	@hdocs check docs/blood_vector_manual

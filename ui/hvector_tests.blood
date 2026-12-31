@@ -1,21 +1,25 @@
-/// Hostless PoraUI harness tests for PoraUI-first `hvector_ui` studio workflows (checking Model + speak()).
+/// Hostless PoraUI harness tests for `hvector_ui` studio workflows:
+/// tool rail, desktop menus, full Color Picker, split Layers/History dock,
+/// file browser (breadcrumbs + list_box), unsaved-changes guard, FX, Boards, Command Palette, and theme switching.
 namespace hvector_ui
 
 priv fn open_harness(name: str, dark: bool = true) -> poraui.scene.Harness<Model, Msg> {
     let m = scene(name, dark)
-    let h = poraui.scene.Harness.open<Model, Msg>(m, 1280.0, 800.0, dark)
+    m.home = "/Users/you"
+    m.browse_dir = "/Users/you/Documents"
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, dark)
     h.redraw()
     move h
 }
 
-test "tool rail switches active tool and updates status bar chip" {
+test "tool rail switches active tool and updates options bar chip" {
     let h = open_harness("empty", true)
     assert h.model.session.active_tool == .Select
-    assert h.speak("root_stack/studio_page/shell/status_bar/st_tool").contains("Select")
-    assert h.click("root_stack/studio_page/shell/workspace/tool_rail/tool_rect/action")
+    assert h.speak("root_stack/shell/options_bar/tool_chip").contains("Select")
+    assert h.click("root_stack/shell/workspace/tool_rail/tools/tool_rect/tool/action")
     h.redraw()
     assert h.model.session.active_tool == .Rect
-    assert h.speak("root_stack/studio_page/shell/status_bar/st_tool").contains("Rectangle")
+    assert h.speak("root_stack/shell/options_bar/tool_chip").contains("Rectangle")
 }
 
 test "quick insert adds shapes, marks dirty, and undo/redo restores state" {
@@ -23,97 +27,121 @@ test "quick insert adds shapes, marks dirty, and undo/redo restores state" {
     assert h.model.session.doc.items.len() == 0
     assert !h.model.dirty
 
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_create/create_r1/ins_rect/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/props_body/sec_create/create_r1/ins_rect/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 1
     assert h.model.dirty
-    assert h.speak("root_stack/studio_page/shell/status_bar/st_cnt").contains("1 objects")
+    assert h.speak("root_stack/shell/status_bar/st_cnt").contains("1 objects")
 
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_create/create_r1/ins_star/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/props_body/sec_create/create_r1/ins_star/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 2
 
     // Undo reverts star
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_undo/action")
+    assert h.click("root_stack/shell/header/btn_undo/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 1
-    assert h.speak("root_stack/studio_page/shell/status_bar/st_msg").contains("Undid")
+    assert h.speak("root_stack/shell/status_bar/st_msg").contains("Undid")
 
     // Redo restores star
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_redo/action")
+    assert h.click("root_stack/shell/header/btn_redo/action")
     h.redraw()
     assert h.model.session.doc.items.len() == 2
 }
 
-test "layers tab adds layer and toggles visibility" {
+test "always-visible bottom Layers dock adds layer and toggles visibility" {
     let h = open_harness("canvas", true)
     let init_layers = h.model.session.doc.layers.len()
-    // Click Layers tab (index 2 in poraui.tabs: Props | FX | Layers | Boards)
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#2")
-    h.redraw()
-    assert h.model.right_tab == 2
-    assert h.speak("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/lay_lbl").contains("Layers")
+    assert h.model.bottom_tab == 0
 
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/lay_hdr/add_layer/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/bottom_dock/layers_panel/layer_actions/add_layer/action")
     h.redraw()
     assert h.model.session.doc.layers.len() == init_layers + 1
 
     let first_id = h.model.session.doc.layers[0].id
     assert h.model.session.doc.layers[0].visible
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/layers_card/layer_$first_id/vis_$first_id/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/bottom_dock/layers_panel/layer_stack/layer_$first_id/vis_$first_id/action")
     h.redraw()
     assert !h.model.session.doc.layers[0].visible
 }
 
-test "file modals (New Document & Export As), Command Palette, and Theme toggle work end-to-end" {
+test "desktop menus, file modals, Command Palette, and stored Theme toggle work end-to-end" {
     let h = open_harness("shapes", true)
     assert h.model.dark
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_theme/action")
+    assert h.click("root_stack/shell/header/btn_theme/action")
     h.redraw()
     assert !h.model.dark
 
-    // Open New Document modal and create a new tab
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_new/action")
-    let _ = h.settle(240)
+    // Open File menu popover and verify menu opens cleanly
+    assert h.click("root_stack/shell/header/menus/menu_File")
+    let _ = h.settle(30)
+    assert h.model.menu == .Some(0)
+
+    // Pick "New Document…" (item_0) from File menu
+    assert h.click("root_stack/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
     assert h.model.modal == .NewDoc
     assert h.click("root_stack/new_doc_modal/place/panel/actions/create/action")
-    let _ = h.settle(240)
+    let _ = h.settle(30)
     assert h.model.modal == .None
     assert h.model.tabs.len() == 2
 
-    // Open Export As modal, switch to SVG, confirm export queues IoJob
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_export/action")
-    let _ = h.settle(240)
+    // Open Export modal via header primary Export button, switch to SVG, confirm export queues IoJob
+    assert h.click("root_stack/shell/header/btn_export/action")
+    let _ = h.settle(30)
     assert h.model.modal == .ExportFile
-    assert h.click("root_stack/export_modal/place/panel/exp_fmt_field/fmt_row/efmt_SVG")
+    assert h.click("root_stack/export_modal/place/panel/fmt_row/efmt_SVG")
     h.redraw()
     assert h.model.export_format == .Svg
     assert h.click("root_stack/export_modal/place/panel/actions/export_btn/action")
-    let _ = h.settle(240)
+    let _ = h.settle(30)
     assert h.model.modal == .None
     assert h.model.pending_io is .Some(.Export { format: .Svg, .. })
 
     // Open Command Palette
-    assert h.click("root_stack/studio_page/shell/top_bar/btn_cmd/action")
-    let _ = h.settle(240)
+    assert h.click("root_stack/shell/header/btn_cmd/action")
+    let _ = h.settle(30)
     assert h.model.palette.overlay.open
 }
 
-test "FX tab (Outer Glow, Live Blend, Radial Repeat, Warp) and Boards tab work end-to-end" {
+test "FX tab, Color tab (Fill/Stroke swap), and Boards tab work end-to-end" {
     let h = open_harness("fx_panel", true)
-    assert h.model.right_tab == 1
+    assert h.model.top_tab == 1
     let init_items = h.model.session.doc.items.len()
+
     // Click Create Live Blend button
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/card_blend/btn_blend_go/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/fx_body/sec_blend/btn_blend_go/action")
     h.redraw()
     assert h.model.session.doc.items.len() == init_items + h.model.blend_steps
 
-    // Switch to Boards tab (index 3) and add a second artboard
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/dock_tabs_wrap/inspector_tabs/items/#3")
+    // Switch to Color tab (index 2) and swap Fill/Stroke
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_tabs/items/#2")
     h.redraw()
-    assert h.model.right_tab == 3
+    assert h.model.top_tab == 2
+    let old_fill = h.model.active_fill
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/color_body/col_target/c_swap/action")
+    h.redraw()
+    assert h.model.active_stroke == old_fill
+
+    // Switch to Boards tab (index 3) and add a second artboard
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_tabs/items/#3")
+    h.redraw()
+    assert h.model.top_tab == 3
     assert h.model.session.doc.artboards.len() == 1
-    assert h.click("root_stack/studio_page/shell/workspace/inspector_dock/inspector_scroll/boards_card/ab_hdr/ab_add/action")
+    assert h.click("root_stack/shell/workspace/inspector_dock/top_dock/top_scroll/boards_body/ab_hdr/ab_add/action")
     h.redraw()
     assert h.model.session.doc.artboards.len() == 2
+}
+
+test "unsaved changes guard protects dirty work before loading a demo" {
+    let m = scene("empty", true)
+    let cmds = ui.Cmds.new<Msg>()
+    update_model(mut m, .InsertShape { kind: "rect" }, mut cmds)
+    assert m.dirty
+    update_model(mut m, .LoadDemo { preset: "neon" }, mut cmds)
+    assert m.modal == .Unsaved
+    update_model(mut m, .DiscardAndGo, mut cmds)
+    assert m.modal == .None
+    assert !m.dirty
+    assert m.session.doc.items.len() > 1
 }

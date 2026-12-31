@@ -1,5 +1,5 @@
-/// Interactive GPU vector canvas viewport: full-resolution uploaded RGBA artwork, crisp selection & Bezier handles,
-/// real pointer click/drag/wheel editing, and a floating PoraUI contextual toolbar.
+/// Interactive GPU vector canvas viewport: full-resolution uploaded RGBA artwork, crisp theme-accented selection
+/// & Bezier handles, real pointer click/drag/wheel editing, and a floating PoraUI contextual toolbar.
 namespace hvector_ui
 
 priv const INNER_TRI: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
@@ -71,8 +71,9 @@ priv fn draw_stroked_rect(mut g: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, 
     g.line(p3, p0, st)
 }
 
-/// Floating contextual action bar built with PoraUI's native `poraui.toolbar` and `poraui.button`.
-priv fn draw_context_bar(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
+/// Floating contextual action bar built with PoraUI's native `poraui.toolbar` and `studio_btn` / `icon_btn`.
+priv fn draw_context_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
     let disabled = s.session.selected.is_empty()
     let fill_picker = if s.selected_item() is .Some(it) {
         if it.style.fill.preview_color() is .Some(c) { to_picker_color(c) } else { to_picker_color(s.active_fill) }
@@ -81,24 +82,29 @@ priv fn draw_context_bar(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>) {
     }
     poraui.toolbar(mut v, "ctx_toolbar", "Selection actions", t) { mut v =>
         poraui.color_swatch(mut v, "ctx_fill_swatch", fill_picker, 20.0, t)
-        poraui.button(mut v, "ctx_offset", "Offset", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Expand), disabled }, .OffsetSelected)
-        poraui.button(mut v, "ctx_outline", "Outline", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Scissors), disabled }, .RunCmd { id: "path.outline_stroke", params: "{}" })
-        poraui.button(mut v, "ctx_dup", "Duplicate", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Copy), disabled }, .DuplicateSelected)
-        poraui.button(mut v, "ctx_clip", "Clip", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Crop), disabled: s.session.selected.len() < 2 }, .RunCmd { id: "object.make_clip_mask", params: "{}" })
-        poraui.button(mut v, "ctx_flip", "Flip", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ArrowLeftRight), icon_only: true, disabled }, .RunCmd { id: "transform.flip_h", params: "{}" })
+        poraui.button(mut v, "ctx_offset", "Offset", t, studio_btn(.Ghost, .Some(.Expand), false, disabled), .OffsetSelected)
+        poraui.button(mut v, "ctx_outline", "Outline", t, studio_btn(.Ghost, .Some(.Scissors), false, disabled), .RunCmd { id: "path.outline_stroke", params: "{}" })
+        poraui.button(mut v, "ctx_dup", "Duplicate", t, studio_btn(.Ghost, .Some(.Copy), false, disabled), .DuplicateSelected)
+        poraui.button(mut v, "ctx_clip", "Clip", t, studio_btn(.Ghost, .Some(.Crop), false, s.session.selected.len() < 2), .RunCmd { id: "object.make_clip_mask", params: "{}" })
+        poraui.button(mut v, "ctx_flip", "Flip", t, icon_btn(.Ghost, .ArrowLeftRight, disabled), .RunCmd { id: "transform.flip_h", params: "{}" })
         poraui.separator(mut v, "ctx_sep", .Vertical, t)
-        poraui.button(mut v, "ctx_del", "Delete", t, poraui.Button { variant: .DangerSoft, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true, disabled }, .DeleteSelected)
+        poraui.button(mut v, "ctx_del", "Delete", t, icon_btn(.DangerSoft, .Trash2, disabled), .DeleteSelected)
     }
 }
 
 /// Paint the center vector canvas well: full-resolution uploaded RGBA artwork texture, artboard shadow & frame,
-/// optional subtle grid, selection bounding boxes + 8 transform handles + Bezier control handles, live drag preview,
+/// optional grid, theme-accented selection bounding boxes + 8 transform handles + Bezier tangents, live drag preview,
 /// pointer event capture, and floating PoraUI contextual toolbar.
-pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_w: f32, view_h: f32) {
+pub fn draw_viewport(s: Model, mut v: ui.View<Msg>, view_w: f32, view_h: f32) {
+    let t = s.theme
     let ab = s.session.doc.primary_artboard()
     let m = viewport_metrics(s, view_w, view_h)
     let has_img = !s.canvas_image.is_none()
-    let well_col = if s.dark { ui.Color.srgb(22, 23, 28, 1.0) } else { ui.Color.srgb(229, 233, 240, 1.0) }
+    let well_bg = if s.dark { poraui.core.rgba32(0x13151aff) } else { poraui.core.rgba32(0xe4e7eeff) }
+    let well_col = poraui.ink(well_bg)
+    let sel_col = poraui.ink(t.accent)
+    let sel_soft = poraui.ink(poraui.core.RgbaColor { r: t.accent.r, g: t.accent.g, b: t.accent.b, a: 0.14 })
+    let sel_tangent = poraui.ink(poraui.core.RgbaColor { r: t.accent.r, g: t.accent.g, b: t.accent.b, a: 0.85 })
     let busy = !(s.drag is .None)
 
     v.stack("viewport_stack", ui.Box { w: .Fixed(view_w), h: .Fixed(view_h) }) { mut v =>
@@ -107,8 +113,8 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
             // Layer 1: Studio well + artboard drop shadow + paper fill
             v.canvas_static("art_backdrop", ui.Size { w: view_w, h: view_h }) { mut g =>
                 draw_filled_rect(mut g, 0.0, 0.0, view_w, view_h, well_col)
-                let sh1 = if s.dark { ui.Color.srgb(0, 0, 0, 0.45) } else { ui.Color.srgb(15, 23, 42, 0.16) }
-                let sh2 = if s.dark { ui.Color.srgb(0, 0, 0, 0.22) } else { ui.Color.srgb(15, 23, 42, 0.07) }
+                let sh1 = if s.dark { ui.Color.srgb(0, 0, 0, 0.45) } else { ui.Color.srgb(15, 23, 42, 0.14) }
+                let sh2 = if s.dark { ui.Color.srgb(0, 0, 0, 0.22) } else { ui.Color.srgb(15, 23, 42, 0.06) }
                 draw_filled_rect(mut g, m.ox - 2.0, m.oy + 4.0, m.draw_w + 4.0, m.draw_h + 4.0, sh2)
                 draw_filled_rect(mut g, m.ox + 2.0, m.oy + 6.0, m.draw_w, m.draw_h, sh1)
                 draw_filled_rect(mut g, m.ox, m.oy, m.draw_w, m.draw_h, to_ui_color(ab.background))
@@ -128,7 +134,7 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
             // Layer 3: Grid, artboard frame, selection handles, Bezier tangents, and live drag preview
             v.canvas_static("overlay_canvas", ui.Size { w: view_w, h: view_h }) { mut g =>
                 if s.session.show_grid {
-                    let grid_col = if s.dark { ui.Color.srgb(255, 255, 255, 0.06) } else { ui.Color.srgb(15, 23, 42, 0.07) }
+                    let grid_col = poraui.ink(poraui.core.RgbaColor { r: t.foreground.r, g: t.foreground.g, b: t.foreground.b, a: 0.07 })
                     let gst = ui.canvas.StrokeStyle { width: 1.0, ink: grid_col }
                     let step_doc = std.f64.max(40.0, s.session.grid_size * 2.0)
                     let gx = step_doc
@@ -144,10 +150,9 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
                         gy += step_doc
                     }
                 }
-                let frame_col = if s.dark { ui.Color.srgb(0, 0, 0, 0.75) } else { ui.Color.srgb(100, 116, 139, 0.45) }
+                let frame_col = poraui.ink(t.border)
                 draw_stroked_rect(mut g, m.ox, m.oy, m.draw_w, m.draw_h, ui.canvas.StrokeStyle { width: 1.0, ink: frame_col })
 
-                let sel_col = ui.Color.srgb(99, 132, 255, 1.0)
                 let handle_fill = ui.Color.srgb(255, 255, 255, 1.0)
                 let sel_st = ui.canvas.StrokeStyle { width: 1.25, ink: sel_col }
                 let show_nodes = s.session.active_tool == .DirectSelect || s.session.active_tool == .Pen
@@ -205,7 +210,7 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
                                     let (x1, y1) = doc_to_screen(m, c1)
                                     let (x2, y2) = doc_to_screen(m, c2)
                                     let (x3, y3) = doc_to_screen(m, to)
-                                    let h_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(99, 132, 255, 0.85) }
+                                    let h_st = ui.canvas.StrokeStyle { width: 1.0, ink: sel_tangent }
                                     g.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), h_st)
                                     g.line(ui.canvas.Pt.new(x3, y3), ui.canvas.Pt.new(x2, y2), h_st)
                                     draw_filled_rect(mut g, x1 - 2.0, y1 - 2.0, 4.0, 4.0, sel_col)
@@ -221,7 +226,7 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
 
                 // Smart Guides center alignment indicator while dragging selected objects
                 if s.session.smart_guides && s.drag is .MoveSelected { moved: true, .. } {
-                    let sg_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(244, 63, 180, 0.8) }
+                    let sg_st = ui.canvas.StrokeStyle { width: 1.0, ink: poraui.ink(t.danger) }
                     let mid_x = m.ox + m.draw_w * 0.5
                     let mid_y = m.oy + m.draw_h * 0.5
                     g.line(ui.canvas.Pt.new(mid_x, m.oy), ui.canvas.Pt.new(mid_x, m.oy + m.draw_h), sg_st)
@@ -237,7 +242,7 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
                     let rw = std.f32.abs(bx - ax)
                     let rh = std.f32.abs(by - ay)
                     if rw > 1.0 || rh > 1.0 {
-                        draw_filled_rect(mut g, rx, ry, rw, rh, ui.Color.srgb(99, 132, 255, 0.14))
+                        draw_filled_rect(mut g, rx, ry, rw, rh, sel_soft)
                         draw_stroked_rect(mut g, rx, ry, rw, rh, sel_st)
                     }
                 }
@@ -260,7 +265,7 @@ pub fn draw_viewport(s: Model, t: poraui.theme.Theme, mut v: ui.View<Msg>, view_
                 justify: .End
                 pad: ui.Insets { top: 0.0, left: 0.0, right: 0.0, bottom: 14.0 }
             }) { mut v =>
-                draw_context_bar(s, t, mut v)
+                draw_context_bar(s, mut v)
             }
         }
     }

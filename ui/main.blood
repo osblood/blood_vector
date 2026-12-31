@@ -1,4 +1,5 @@
-/// `hvector_ui` entry point: native GPU PoraUI desktop editor, full-resolution GPU-textured `--snap` capture, and `--debug` live hook.
+/// `hvector_ui` entry point: native GPU PoraUI desktop vector studio, real filesystem I/O,
+/// persistent recent files, full-resolution GPU-textured `--snap` capture, and `--debug` live hook.
 namespace hvector_ui
 
 pub const VERSION: str = "0.1.0"
@@ -23,15 +24,192 @@ priv fn parse_size(raw: str) -> (u64, u64) {
     let parts = raw.split("x")
     if parts.len() == 2 {
         let w = (try std.text.parse_u64(parts[0])).ok() ?? 1280
-        let h = (try std.text.parse_u64(parts[1])).ok() ?? 800
+        let h = (try std.text.parse_u64(parts[1])).ok() ?? 820
         if w >= 320 && h >= 240 { return (w, h) }
     }
-    (1280, 800)
+    (1280, 820)
 }
 
-/// Full-resolution GPU-textured headless snapshot renderer:
-/// opens a headless GPU window, rasterizes the scene's active artboard at crisp resolution with `vec_render`,
-/// uploads the RGBA8 buffer via `sh.upload_image`, presents offscreen, reads back pixels, and saves PNG.
+priv fn format_tag_for(name: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(name)
+    if low.ends_with(".bvec") { return .Some("BVEC") }
+    if low.ends_with(".bvecz") { return .Some("BVECZ") }
+    if low.ends_with(".svg") { return .Some("SVG") }
+    .None
+}
+
+priv fn join_path(dir: str, name: str) -> str {
+    if dir == "." || dir.is_empty() { return name.clone() }
+    if dir.ends_with("/") { return "$dir$name" }
+    "$dir/$name"
+}
+
+/// Folders first, then supported vector files (`.bvec`, `.bvecz`, `.svg`), sorted alphabetically.
+priv fn read_dir_entries(dir: str) -> (Vec<DirItem>, str) needs { std.sys.Fs } {
+    let folders: Vec<DirItem> = []
+    let files: Vec<DirItem> = []
+    let raw = std.sys.Fs.list(dir) catch { e => return ([], "Cannot read this folder: ${e.kind}") }
+    for e in raw {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir {
+            folders.push(DirItem { name: e.name.clone(), full_path: join_path(dir, e.name), is_dir: true })
+        } else if format_tag_for(e.name) is .Some(tag) {
+            files.push(DirItem { name: e.name.clone(), full_path: join_path(dir, e.name), is_dir: false, format_tag: tag })
+        }
+    }
+    folders.sort_by_key { x => std.text.ascii_lower_str(x.name) }
+    files.sort_by_key { x => std.text.ascii_lower_str(x.name) }
+    for f in files { folders.push(f.clone()) }
+    (move folders, "")
+}
+
+priv fn recent_file() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+    "$root/hvector_ui_recent.txt"
+}
+
+priv fn read_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Some(raw) = (try std.sys.Fs.read(recent_file())).ok() else { return out }
+    let .Some(text) = (try std.text.from_utf8(raw)).ok() else { return out }
+    for l in text.split("\n") {
+        if !l.is_empty() && out.len() < 6 { out.push(l.clone()) }
+    }
+    out
+}
+
+/// Execute any pending disk I/O job (`ListDir`, `Open`, `Save`, `Export`) in the live host loop.
+priv fn process_io_job(mut s: Model) -> bool needs { std.sys.Fs } {
+    let job = std.mem.replace(mut s.pending_io, .None)
+    let .Some(req) = job else { return false }
+    match req {
+        .ListDir { dir } => {
+            let (entries, why) = read_dir_entries(dir)
+            s.files = file_rows(entries.view_of())
+            s.dir_entries = entries
+            s.dir_error = why
+            true
+        }
+        .Open { path } => {
+            let low = std.text.ascii_lower_str(path)
+            let raw = std.sys.Fs.read(path) catch {
+                e => {
+                    s.push_toast("Open failed", "Cannot read $path (${e.kind})", .Danger)
+                    return true
+                }
+            }
+            let doc_res: Option<vec_doc.Document> = if low.ends_with(".bvecz") || low.ends_with(".zip") {
+                (try vec_io.import_bvecz(raw.view_of())).ok()
+            } else {
+                let txt = std.text.from_utf8(raw) catch {
+                    std.Malformed { .. } => {
+                        s.push_toast("Import error", "$path is not valid UTF-8", .Danger)
+                        return true
+                    }
+                }
+                if low.ends_with(".svg") { (try vec_io.import_svg(txt)).ok() }
+                else { (try vec_io.import_bvec_json(txt)).ok() }
+            }
+            if doc_res is .Some(doc) {
+                let count = doc.items.len()
+                s.open_doc_in_tab(doc, path)
+                s.record_recent(path)
+                s.push_toast("Opened file", "$path ($count objects)", .Success)
+            } else {
+                s.push_toast("Import error", "Could not parse $path", .Danger)
+            }
+            true
+        }
+        .Save { path, format } => {
+            let bytes: Vec<u8> = match format {
+                .Bvecz => vec_io.export_bvecz(s.session.doc) catch {
+                    vec_io.IoError { why } => {
+                        s.push_toast("Save failed", why, .Danger)
+                        return true
+                    }
+                }
+                .Svg => std.bytes.of_str(vec_io.export_svg(s.session.doc))
+                _ => std.bytes.of_str(vec_io.export_bvec_json(s.session.doc))
+            }
+            std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
+                e => {
+                    s.push_toast("Save failed", "Cannot write $path (${e.kind})", .Danger)
+                    return true
+                }
+            }
+            s.file_path = path.clone()
+            s.dirty = false
+            s.record_recent(path)
+            s.push_toast("Saved document", "$path (${bytes.len()} bytes)", .Success)
+            true
+        }
+        .Export { path, format, scale, transparent } => {
+            let ab = s.session.doc.primary_artboard()
+            let w = std.num.clamp((ab.width * scale + 0.5).to_u64(), 16u64, 4096u64)
+            let h = std.num.clamp((ab.height * scale + 0.5).to_u64(), 16u64, 4096u64)
+            let bytes: Vec<u8> = match format {
+                .Svg => std.bytes.of_str(vec_io.export_svg(s.session.doc))
+                .Pdf => vec_io.export_pdf(s.session.doc)
+                .Bvec => std.bytes.of_str(vec_io.export_bvec_json(s.session.doc))
+                .Bvecz => vec_io.export_bvecz(s.session.doc) catch {
+                    vec_io.IoError { why } => {
+                        s.push_toast("Export failed", why, .Danger)
+                        return true
+                    }
+                }
+                .Png => {
+                    let bg: Option<vec_doc.Color> = if transparent { .Some(vec_doc.Color.transparent()) } else { .None }
+                    let rb = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: w, height: h, background: bg })
+                    vec_render.encode_png(rb) catch {
+                        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                            s.push_toast("PNG export failed", "Could not encode PNG image", .Danger)
+                            return true
+                        }
+                    }
+                }
+                .Jpeg => {
+                    let rb = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: w, height: h })
+                    vec_render.encode_jpeg(rb) catch {
+                        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                            s.push_toast("JPEG export failed", "Could not encode JPEG image", .Danger)
+                            return true
+                        }
+                    }
+                }
+                .Bmp => {
+                    let rb = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: w, height: h })
+                    vec_render.encode_bmp(rb) catch {
+                        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                            s.push_toast("BMP export failed", "Could not encode BMP image", .Danger)
+                            return true
+                        }
+                    }
+                }
+                .Qoi => {
+                    let bg: Option<vec_doc.Color> = if transparent { .Some(vec_doc.Color.transparent()) } else { .None }
+                    let rb = vec_render.render_document(s.session.doc, vec_render.RenderOptions { width: w, height: h, background: bg })
+                    vec_render.encode_qoi(rb) catch {
+                        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                            s.push_toast("QOI export failed", "Could not encode QOI image", .Danger)
+                            return true
+                        }
+                    }
+                }
+            }
+            std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
+                e => {
+                    s.push_toast("Export failed", "Cannot write $path (${e.kind})", .Danger)
+                    return true
+                }
+            }
+            s.record_recent(path)
+            s.push_toast("Exported ${format.label()}", "$path (${w}×${h}, ${bytes.len()} bytes)", .Success)
+            true
+        }
+    }
+}
+
+/// Full-resolution GPU-textured headless snapshot renderer.
 priv fn run_headless_snap(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
     if args.contains("--list-scenes") {
         for sc in SCENES {
@@ -42,7 +220,7 @@ priv fn run_headless_snap(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdi
     let sc_name = flag_after(args, "--scene") ?? "canvas"
     let theme_arg = flag_after(args, "--theme") ?? (if sc_name == "canvas_light" { "light" } else { "dark" })
     let dark = theme_arg == "dark" || sc_name == "dark"
-    let (w, h) = if flag_after(args, "--size") is .Some(sz) { parse_size(sz) } else { (1280u64, 800u64) }
+    let (w, h) = if flag_after(args, "--size") is .Some(sz) { parse_size(sz) } else { (1280u64, 820u64) }
     let snap_path = flag_after(args, "--snap") ?? ""
     if snap_path.is_empty() {
         std.sys.Stdio.eprintln("usage: hvector_ui --scene NAME [--theme dark|light] [--size WxH] --snap OUT.png")
@@ -60,8 +238,9 @@ priv fn run_headless_snap(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdi
     let model = scene(sc_name, dark)
     model.win_w = w.to_f32()
     model.win_h = h.to_f32()
+    model.home = "/Users/you"
+    model.browse_dir = "/Users/you/Documents"
 
-    // Rasterize real full-resolution anti-aliased artwork and upload to GPU texture
     let ab = model.session.doc.primary_artboard()
     let rw = std.num.clamp((ab.width * 1.5).to_u64(), 128u64, 1200u64)
     let rh = std.num.clamp((ab.height * 1.5).to_u64(), 128u64, 1200u64)
@@ -94,7 +273,7 @@ priv fn run_headless_snap(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.eprintln("error: PNG encode failed")
         return 1
     } }
-    std.sys.Fs.write(snap_path, png) catch { _ => {
+    std.sys.Fs.write_atomic(snap_path, png.view_of()) catch { _ => {
         std.sys.Stdio.eprintln("error: cannot write $snap_path")
         return 1
     } }
@@ -106,7 +285,7 @@ priv fn first_file_arg(args: Vec<str>) -> Option<str> {
     let i: u64 = 0
     while i < args.len() {
         let a = args[i].clone()
-        if a == "--debug" { i += 2; continue }
+        if a == "--debug" || a == "--scene" || a == "--theme" || a == "--size" || a == "--snap" { i += 2; continue }
         if a.starts_with("-") { i += 1; continue }
         return .Some(a)
     }
@@ -157,30 +336,40 @@ pub fn main() -> u8 {
             vec_doc.Document.demo_neon_drive()
         }
         let s = Model.new(initial_doc, true)
+        s.home = std.sys.Env.var("HOME") ?? ""
+        if !s.home.is_empty() { s.browse_dir = s.home.clone() }
+        s.recent_files = read_recent()
+        let recent_at = recent_file()
+        s.recent_saved = std.text.join(s.recent_files, "\n")
         let last_dark = s.dark
 
         ui_debug.run_with_window(
             "Blood Vector",
             1280.0,
-            800.0,
+            820.0,
             ui.tokens.Theme.Dark,
             watch,
             mut s,
             { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
-                let changed = false
+                let changed = process_io_job(mut s)
                 if std.f32.abs(news.w - s.win_w) > 1.0 || std.f32.abs(news.h - s.win_h) > 1.0 {
                     s.win_w = news.w
                     s.win_h = news.h
                     changed = true
+                }
+                let recent = std.text.join(s.recent_files, "\n")
+                if recent != s.recent_saved {
+                    let bytes = std.bytes.of_str(recent)
+                    std.sys.Fs.write_atomic(recent_at, bytes.view_of()) catch { e => s.session.status_msg = "Recent files not saved: ${e.kind}" }
+                    s.recent_saved = recent
                 }
                 if !news.images.is_empty() {
                     if !s.canvas_image.is_none() { s.release_images.push(s.canvas_image) }
                     s.canvas_image = news.images[0]
                     changed = true
                 }
-                if s.process_pending_io() { changed = true }
                 let wish = ui_debug.Wish {}
                 if !s.release_images.is_empty() {
                     wish.release = std.mem.replace(mut s.release_images, [])

@@ -1,0 +1,275 @@
+/// PoraUI file browser (Places sidebar, `poraui.breadcrumbs`, `poraui.search_field`, `poraui.list_box`),
+/// Open / Save As / Export As modals with overwrite warning, and Unsaved Changes confirmation dialog.
+namespace hvector_ui
+
+const PLACES: [str; 5] = ["Home", "Desktop", "Documents", "Downloads", "Pictures"]
+
+/// One entry shown in the Open / Save / Export directory browser.
+pub struct DirItem {
+    pub name: str
+    pub full_path: str
+    pub is_dir: bool
+    pub format_tag: str = ""
+}
+
+priv fn place_icon(name: str) -> poraui.theme.IconName {
+    match name {
+        "Home" => .House
+        "Desktop" => .Monitor
+        "Documents" => .FileText
+        "Downloads" => .Download
+        _ => .Images
+    }
+}
+
+priv fn place_dir(home: str, name: str) -> str {
+    if name == "Home" { home.clone() } else { "$home/$name" }
+}
+
+/// Extract the trailing file or folder name from a path.
+pub fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Build a `poraui.Collection` for `poraui.list_box` from directory entries.
+pub fn file_rows(entries: [DirItem]) -> poraui.Collection {
+    let rows: Vec<poraui.Item> = []
+    for e in entries {
+        rows.push(poraui.Item {
+            key: e.full_path.clone()
+            label: e.name.clone()
+            hint: if e.is_dir { "" } else { e.format_tag.clone() }
+            icon: .Some(if e.is_dir { .Folder } else { .FileCode })
+        })
+    }
+    let c = poraui.Collection.new(move rows, .Single)
+    c.behavior = .Replace
+    c
+}
+
+/// Split a directory path into breadcrumb items (clamped to the last 4 segments so the bar fits).
+priv fn crumbs(dir: str) -> (Vec<poraui.Item>, Vec<str>) {
+    let items: Vec<poraui.Item> = []
+    let paths: Vec<str> = []
+    if dir.starts_with("/") {
+        items.push(poraui.Item { key: "/", label: "/" })
+        paths.push("/")
+    }
+    let so_far = ""
+    for part in dir.split("/") {
+        if part.is_empty() { continue }
+        so_far = if so_far.is_empty() && !dir.starts_with("/") { part.clone() } else { "$so_far/$part" }
+        items.push(poraui.Item { key: so_far.clone(), label: part.clone() })
+        paths.push(so_far.clone())
+    }
+    // Keep only the last four segments so the breadcrumb bar fits cleanly.
+    if items.len() > 4 {
+        let start = items.len() - 4
+        let tail_items: Vec<poraui.Item> = []
+        let tail_paths: Vec<str> = []
+        for i in start..items.len() {
+            tail_items.push(items[i].clone())
+            tail_paths.push(paths[i].clone())
+        }
+        return (move tail_items, move tail_paths)
+    }
+    (move items, move paths)
+}
+
+/// Resolve the path for breadcrumb segment `i`.
+pub fn crumb_path(dir: str, i: u64) -> str {
+    let (_, paths) = crumbs(dir)
+    if i < paths.len() { paths[i].clone() } else { dir.clone() }
+}
+
+/// Parent directory of `dir`.
+pub fn parent_dir(dir: str) -> str {
+    if dir == "/" || dir == "." || dir.is_empty() { return dir.clone() }
+    let trimmed = if dir.ends_with("/") { dir[0..dir.len() - 1].clone() } else { dir.clone() }
+    let bs = std.bytes.of_str(trimmed)
+    let slash: Option<u64> = .None
+    for i in 0..bs.len() { if bs[i] == '/' { slash = .Some(i) } }
+    match slash {
+        .Some(0) => "/"
+        .Some(k) => trimmed[0..k].clone()
+        .None => "."
+    }
+}
+
+priv fn place_line(s: Model, mut v: ui.View<Msg>, key: str, icon: poraui.theme.IconName, label: str, on: bool, act: Msg) {
+    let st = if on { v.style(ui.Style { bg: .Some(poraui.ink(s.theme.default)), radius: 5.0 }) } else { ui.StyleId.none() }
+    v.col(key, ui.Box { w: .Fill, style: st }) { mut v =>
+        line_button(mut v, "go", s.theme, .Some(icon), label, "", false, act)
+    }
+}
+
+/// Shared file browser pane: Places + Recent sidebar at left, breadcrumbs + search + `poraui.list_box` at right.
+priv fn draw_browser(s: Model, mut v: ui.View<Msg>, rows: u64) {
+    let t = s.theme
+    v.row("browser", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        v.col("places", ui.Box { w: .Fixed(150.0), gap: 1.0 }) { mut v =>
+            poraui.text(mut v, "h1", "Places", t, poraui.Text { size: 11.0, muted: true, face: ui.FACE_SEMIBOLD })
+            if !s.home.is_empty() {
+                for name in PLACES {
+                    let dir = place_dir(s.home, name)
+                    place_line(s, mut v, "place_$name", place_icon(name), name, s.browse_dir == dir, .BrowseDir { dir })
+                }
+            }
+            if !s.recent_files.is_empty() && s.modal == .OpenFile {
+                v.spacer("s", .Hug, .Fixed(8.0))
+                poraui.text(mut v, "h2", "Recent", t, poraui.Text { size: 11.0, muted: true, face: ui.FACE_SEMIBOLD })
+                let lim = std.num.min(5u64, s.recent_files.len())
+                for i in 0..lim {
+                    let rf = s.recent_files[i].clone()
+                    place_line(s, mut v, "recent_$i", .Clock, file_name(rf), false, .SelectBrowseEntry { path: rf })
+                }
+            }
+        }
+        v.col("folder", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("where", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
+                poraui.button(mut v, "dir_up", "Up one folder", t, icon_btn(.Ghost, .ArrowUp), .BrowseParentDir)
+                let (items, _) = crumbs(s.browse_dir)
+                poraui.breadcrumbs(mut v, "crumbs", items.view_of(), t) { i => .BrowseCrumb { idx: i } }
+                v.spacer("s", .Fill, .Hug)
+                v.row("find", ui.Box { w: .Fixed(150.0) }) { mut v =>
+                    poraui.search_field(mut v, "q", "Search", s.file_query, t, poraui.Input { size: .Sm }) { move q => .SetFileQuery { query: move q } }
+                }
+            }
+            let line = v.style(ui.Style { border: .Some(poraui.ink(t.border)), border_w: 1.0, radius: 8.0, clip_children: true })
+            v.col("frame", ui.Box { w: .Fill, h: .Fixed(rows.to_f32() * 30.0 + 10.0), pad: ui.Insets.all(5.0), style: line }) { mut v =>
+                if s.dir_entries.is_empty() {
+                    v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        poraui.text(mut v, "why", if s.dir_error.is_empty() { "No folders or vector files here" } else { s.dir_error }, t, poraui.Text { size: 12.0, muted: true })
+                    }
+                } else {
+                    poraui.list_box(mut v, "files", s.files, t, poraui.ListBox { row_height: 30.0, rows, checkmarks: false, surface: false }) { ev => .FileListEvent { event: ev } }
+                }
+            }
+        }
+    }
+}
+
+/// Resolve the full target path for the current Save / Export input.
+pub fn Model.target_file_path(s: Model) -> str {
+    let name = s.file_path_input.trim()
+    if name.is_empty() || name.starts_with("/") || s.browse_dir == "." || s.browse_dir.is_empty() {
+        return name.clone()
+    }
+    if s.browse_dir.ends_with("/") { "${s.browse_dir}$name" } else { "${s.browse_dir}/$name" }
+}
+
+priv fn already_exists(s: Model) -> bool {
+    let want = s.target_file_path()
+    for e in s.dir_entries {
+        if !e.is_dir && (e.full_path == want || e.name == s.file_path_input.trim()) { return true }
+    }
+    false
+}
+
+/// Open File modal using the full PoraUI file browser (`Places`, `breadcrumbs`, `search_field`, `list_box`).
+pub fn draw_open_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(mut v, "open_modal", "Open Vector File", t, poraui.Panel { width: 760.0, padding: 20.0, gap: 12.0, header_icon: .Some(.FolderOpen) }, .CloseModal) { mut v =>
+        draw_browser(s, mut v, 10)
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.row("path", ui.Box { w: .Fill }) { mut v =>
+                poraui.input(mut v, "open_path_in", "Select a file, or type a path (.bvec, .bvecz, .svg)", s.file_path_input, t, poraui.Input { size: .Sm, width: .Fill }) { move val => Msg.SetFilePathInput { value: move val } }
+            }
+            poraui.button(mut v, "cancel", "Cancel", t, studio_btn(.Outline), .CloseModal)
+            poraui.button(mut v, "open_btn", "Open", t, studio_btn(.Primary, .Some(.FolderOpen), false, s.file_path_input.trim().is_empty()), .ConfirmOpenFile)
+        }
+    }
+}
+
+/// Save As modal using the PoraUI file browser and native `.bvec`, `.bvecz`, `.svg` format toggles.
+pub fn draw_save_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let save_fmts: [ExportFormat; 3] = [.Bvec, .Bvecz, .Svg]
+    let exists = already_exists(s)
+    poraui.modal(mut v, "save_modal", "Save As", t, poraui.Panel { width: 760.0, padding: 20.0, gap: 12.0, header_icon: .Some(.Save) }, .CloseModal) { mut v =>
+        draw_browser(s, mut v, 7)
+        v.row("fmt_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            poraui.text(mut v, "flbl", "Format", t, poraui.Text { size: 12.0, muted: true })
+            for f in save_fmts {
+                let on = s.save_format == f
+                poraui.toggle_button(mut v, "sfmt_${f.label()}", "${f.label()} (${f.ext()})", on, t, studio_btn(if on { .Primary } else { .Outline }), .SetSaveFormat { format: f })
+            }
+            v.spacer("sp", .Fill, .Hug)
+            poraui.text(mut v, "keeps", "Preserves vector paths & layers", t, poraui.Text { size: 12.0, muted: true })
+        }
+        if exists {
+            poraui.text(mut v, "twice", "${file_name(s.target_file_path())} exists and will be replaced.", t, poraui.Text { size: 12.0, color: .Some(t.danger) })
+        }
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.row("name", ui.Box { w: .Fill }) { mut v =>
+                poraui.input(mut v, "save_path_in", "artwork.bvec", s.file_path_input, t, poraui.Input { size: .Sm, width: .Fill }) { move val => Msg.SetFilePathInput { value: move val } }
+            }
+            poraui.button(mut v, "cancel", "Cancel", t, studio_btn(.Outline), .CloseModal)
+            poraui.button(mut v, "save_btn", if exists { "Replace" } else { "Save" }, t, studio_btn(.Primary, .Some(.Save), false, s.file_path_input.trim().is_empty()), .ConfirmSaveFile)
+        }
+    }
+}
+
+/// Export As modal using the PoraUI file browser, format toggles, scale selector, transparent background switch, and live output dimensions.
+pub fn draw_export_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let ab = s.session.doc.primary_artboard()
+    let out_w = (ab.width * s.export_scale + 0.5).to_u64()
+    let out_h = (ab.height * s.export_scale + 0.5).to_u64()
+    let vec_fmts: [ExportFormat; 4] = [.Bvec, .Bvecz, .Svg, .Pdf]
+    let ras_fmts: [ExportFormat; 4] = [.Png, .Jpeg, .Bmp, .Qoi]
+    let scales: [(str, f64); 3] = [("1x", 1.0), ("2x", 2.0), ("3x", 3.0)]
+    let exists = already_exists(s)
+
+    poraui.modal(mut v, "export_modal", "Export Artwork", t, poraui.Panel { width: 760.0, padding: 20.0, gap: 12.0, header_icon: .Some(.Download) }, .CloseModal) { mut v =>
+        draw_browser(s, mut v, 6)
+        v.row("fmt_row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            for f in vec_fmts {
+                let on = s.export_format == f
+                poraui.toggle_button(mut v, "efmt_${f.label()}", f.label(), on, t, studio_btn(if on { .Primary } else { .Outline }), .SetExportFormat { format: f })
+            }
+            v.row("fsep", ui.Box { w: .Fixed(9.0), h: .Fixed(20.0), justify: .Center }) { mut v =>
+                poraui.separator(mut v, "l", .Vertical, t)
+            }
+            for f in ras_fmts {
+                let on = s.export_format == f
+                poraui.toggle_button(mut v, "efmt_${f.label()}", f.label(), on, t, studio_btn(if on { .Primary } else { .Outline }), .SetExportFormat { format: f })
+            }
+        }
+        v.row("scale_row", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+            poraui.text(mut v, "scale_lbl", "Scale", t, poraui.Text { size: 12.0, muted: true })
+            for (lbl, sc) in scales {
+                let active = std.f64.abs(s.export_scale - sc) < 0.05
+                poraui.toggle_button(mut v, "sc_$lbl", lbl, active, t, studio_btn(if active { .Primary } else { .Outline }), .SetExportScale { scale: sc })
+            }
+            poraui.switch(mut v, "exp_bg", "Transparent BG", s.export_transparent, t, poraui.Choice { size: .Sm }, .ToggleExportTransparent)
+            v.spacer("sp", .Fill, .Hug)
+            poraui.chip(mut v, "dim_v", "${out_w} × ${out_h} px", t, poraui.Chip { size: .Sm, variant: .Soft })
+        }
+        if exists {
+            poraui.text(mut v, "twice", "${file_name(s.target_file_path())} exists and will be replaced.", t, poraui.Text { size: 12.0, color: .Some(t.danger) })
+        }
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.row("name", ui.Box { w: .Fill }) { mut v =>
+                poraui.input(mut v, "exp_path_in", "export.png", s.file_path_input, t, poraui.Input { size: .Sm, width: .Fill }) { move val => Msg.SetFilePathInput { value: move val } }
+            }
+            poraui.button(mut v, "cancel", "Cancel", t, studio_btn(.Outline), .CloseModal)
+            poraui.button(mut v, "export_btn", if exists { "Replace" } else { "Export ${s.export_format.label()}" }, t, studio_btn(.Primary, .Some(.Download), false, s.file_path_input.trim().is_empty()), .ConfirmExportFile)
+        }
+    }
+}
+
+/// Unsaved changes confirmation modal before discarding dirty edits.
+pub fn draw_unsaved_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(mut v, "unsaved_modal", "Save your changes?", t, poraui.Panel { width: 420.0, padding: 20.0, gap: 14.0 }, .CloseModal) { mut v =>
+        poraui.text(mut v, "what", "${s.session.doc.title} has unsaved changes. They will be lost if you continue without saving.", t, poraui.Text { size: 13.0 })
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            poraui.button(mut v, "discard", "Don't Save", t, studio_btn(.DangerSoft), .DiscardAndGo)
+            v.spacer("sp", .Fill, .Hug)
+            poraui.button(mut v, "cancel", "Cancel", t, studio_btn(.Outline), .CloseModal)
+            poraui.button(mut v, "save", "Save…", t, studio_btn(.Primary), .SaveFirst)
+        }
+    }
+}
