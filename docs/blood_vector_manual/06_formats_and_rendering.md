@@ -12,12 +12,24 @@ Blood Vector reads and writes open vector and raster formats without external C 
 |---|---|---|---|
 | `.bvec` | Read & Write | `vec_io` + `std.json` | Pretty-formatted versioned JSON envelope (`format: "blood_vector"`, `version: 1`) preserving full document state losslessly |
 | `.bvecz` | Read & Write | `vec_io` + `zip` | Deflated ZIP archive containing `manifest.json`, `document.json`, and an embedded `preview.svg` |
-| `.svg` | Read & Write | `vec_io` + `xml` | SVG 1.1/2.0 shapes, Bezier paths (`M/L/H/V/C/S/Q/T/A/Z`), `<defs>` linear/radial gradients, `transform`, inline `style`, groups, and `<text>` |
-| `.pdf` | Write | `vec_io` | Native vector PDF 1.4 with cubic Bezier operators (`m`, `l`, `c`, `h`), even-odd and non-zero fills, stroke caps/joins/dashes, `/ExtGState` opacity, and Helvetica text |
+| `.svg` | Read & Write | `vec_io` + `xml` | SVG 1.1/2.0 shapes, Bezier paths (`M/L/H/V/C/S/Q/T/A/Z`), `<defs>` linear/radial gradients, `transform`, inline `style`, groups, and `<text>`. See below what it misses |
+| `.pdf` | Write | `vec_io` | Native vector PDF 1.4 with cubic Bezier operators (`m`, `l`, `c`, `h`), even-odd and non-zero fills, stroke caps/joins/dashes, `/ExtGState` opacity, and Helvetica text. See below what it misses |
 | `.png` | Write | `vec_render` + `image` | Lossless 8-bit RGBA PNG (supports optional transparent background in `hvector render` and the Export modal) |
 | `.jpg` / `.jpeg` | Write | `vec_render` + `image` | Configurable quality (`1..100`, default `90`) |
 | `.bmp` / `.qoi` | Write | `vec_render` + `image` | Uncompressed BMP and fast lossless QOI |
 <!-- mdbooklet:avoid-break-end -->
+
+### What SVG and PDF do not have yet
+
+| In your drawing | `.bvec`, `.bvecz` | PNG, JPEG, BMP, QOI | SVG | PDF |
+|---|---|---|---|---|
+| Outer Glow, Drop Shadow | yes | yes | no | no |
+| Blend modes | yes | yes | no | no |
+| Clipping masks | yes | yes | no, the whole shape is shown | no, the whole shape is shown |
+| Gradients | yes | yes | yes | no, one colour |
+| Text | yes | drawn with simple lines | as text | as text, in Helvetica |
+
+A PDF has only the first artboard. Keep your work as `.bvec`, and take a large PNG when the effects must be seen.
 
 In the desktop **Export Artwork** modal (`Opt+⇧⌘S`), raster formats support `1x`, `2x`, and `3x` resolution scaling with live output pixel dimensions and an optional **Transparent BG** toggle.
 

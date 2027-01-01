@@ -7,7 +7,8 @@ This hands-on walkthrough guides a first-time user from launching `hvector_ui` t
 Start the studio from any terminal (after running `make install` once so `~/hero/bin` is on your `PATH`):
 
 ```sh
-hvector_ui
+hvector_ui              # opens the starter artwork
+hvector_ui demo.bvec    # opens a .bvec, .bvecz, or .svg file
 ```
 
 Blood Vector opens directly into the **Neon Drive** starter artwork so you can immediately explore live shapes, glows, and layers. Notice five clean studio zones:
@@ -61,12 +62,12 @@ Select your emblem or crescent, then switch the top-right inspector to the **Col
 
 Switch the top-right inspector to the **FX** tab to add depth without flattening your vectors:
 
-1. **Outer Glow:** Toggle **Outer Glow** on, pick a vibrant cyan or magenta swatch, and raise **Blur** and **Opacity** for a crisp neon halo behind your emblem or headline.
+1. **Outer Glow:** Toggle **Outer Glow** on, pick a vibrant cyan or magenta swatch, and raise **Blur** and **Opacity** for a crisp neon halo behind your emblem or headline. Glow and shadow are in a PNG or JPEG, and not in an SVG or PDF yet.
 2. **Drop Shadow:** Toggle **Drop Shadow** on and choose the **Soft** or **Hard** preset to lift the badge cleanly off dark or light backgrounds.
-3. **Live Generators (optional):**
+3. **Live Generators (optional).** They make ordinary new shapes. When you change the first shape later, the new ones do not follow:
    - Select any two curves and click **Create Live Blend (2 shapes)** to interpolate smooth multi-step color ribbons.
    - Select a petal or bead and click **Radial Repeat** to generate a symmetrical mandala in one click, or **Grid 2×3** for tiled icon sheets.
-   - Use **Effect → Apply Envelope Warp** (`Arc`, `Flag`, `Bulge`, `Rise`) to bend text banners or ribbons dynamically.
+   - Use **Effect → Apply Envelope Warp** (`Arc`, `Flag`, `Bulge`, `Rise`) to bend text banners or ribbons. It changes the shape itself; undo brings the old one back.
 
 ## Step 5: Add Typography and Arrange Layers
 
@@ -82,9 +83,9 @@ Switch the top-right inspector to the **FX** tab to add depth without flattening
 
 1. **Save your editable source project:** Press `⌘S` (or `⇧⌘S` for **Save As…**) and save as `.bvec` (plain JSON) or `.bvecz` (compressed ZIP bundle with an embedded SVG preview).
 2. **Export final assets:** Press `Opt+⇧⌘S` (or click the blue **Export** button in the top-right corner):
-   - Choose **SVG** for scalable web icons and UI assets.
+   - Choose **SVG** for scalable web icons and UI assets. Glow, shadow, blend modes and clipping masks are not in it yet.
    - Choose **PNG** at **2x** or **3x** scale—and toggle **Transparent BG** on—for crisp HiDPI app icons.
-   - Choose **PDF** for print-ready cubic-Bezier vector posters.
+   - Choose **PDF** for a poster in plain colours. It misses the same things as the SVG, a gradient becomes one colour, and only the first artboard is in it. For a poster with effects, take a large PNG.
 
 Prefer to reproduce the same badge automatically from the terminal? Run a one-line CLI export right after saving:
 

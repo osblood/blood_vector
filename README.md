@@ -11,7 +11,7 @@ Native vector graphics editor, headless OSchema binary RPC service, and CLI writ
 | `lib/vec_geom` | 2D points, bounding rects, 2x3 affine transforms, cubic/quadratic Beziers, adaptive flattening, hit testing, Pathfinder boolean & offset ops, SVG `d` parser/serializer |
 | `lib/vec_doc` | Artboards, layers, shapes (Rect, Ellipse, Polygon, Star, Line, Path, Text, Group), solid & linear/radial gradients, strokes with caps/joins/dashes, swatches, alignment, undo/redo history |
 | `lib/vec_render` | 4x subpixel anti-aliased CPU RGBA8 rasterizer (fills, gradients, dashed/capped/joined strokes, blend modes, vector stroke text) + PNG, JPEG, BMP, QOI encoding via Blood `image` |
-| `lib/vec_io` | SVG 1.1/2.0 reader & writer (`xml`), native `.bvec` JSON and `.bvecz` ZIP (`zip`) project persistence, native vector PDF 1.4 cubic Bezier exporter |
+| `lib/vec_io` | SVG 1.1/2.0 reader & writer (`xml`), native `.bvec` JSON and `.bvecz` ZIP (`zip`) project persistence, native vector PDF 1.4 cubic Bezier exporter. SVG and PDF do not have glow, shadow, blend modes and clipping masks yet; a PDF has one colour for a gradient, and only the first artboard |
 | `lib/vec_engine` | Unified VectorCraft-style JSON command registry (`73` commands), editing session, selection, atomic batch execution (`execute_batch`), and tool state |
 | `services/blood_vector/` | OSchema service contract (`document`, `draw`, `system` domains — 32 RPC methods) embedded into `hvector` via `oschema meta` |
 | `server/` (`hvector`) | Headless binary RPC server (`--server`, `--start`, `--stop`, `--status`, `--meta`, `try`) + headless CLI (`new`, `info`, `render`, `convert`, `run`, `batch`, `commands`) with **zero UI/GPU dependencies** |

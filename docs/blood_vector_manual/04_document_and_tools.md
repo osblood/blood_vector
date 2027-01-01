@@ -49,8 +49,8 @@ The **Props** tab adapts automatically to the active selection:
 
 - **Character & Type:** Appears when a `Text` item is selected, providing live text editing, `Bold` toggle, `Size (pt)` slider (`10–120 pt`), and `Tracking` slider (`-4..20`).
 - **Dimension Annotation:** Appears when a `Dimension` item is selected, switching between `linear`, `radius`, and `angle` modes, units (`px`, `mm`, `in`), and decimal precision (`.0`, `.1`, `.2`).
-- **Transform & Appearance:** Nudge (`±10 px`), scale (`0.9×` / `1.1×`), rotate (`±15°`), flip, fill swatches, stroke width (`0/1/2/4/8`), cap (`Butt`/`Round`), join (`Miter`/`Bevel`), dashed stroke switch, blend modes (`Normal`/`Multiply`/`Screen`), and opacity slider.
-- **Pathfinder & Path Ops:** `Unite`, `Subtract`, `Intersect`, `Exclude` booleans on two selected shapes, plus `Clip Mask` / `Release`, `To Path`, `Reverse`, and `Outline` stroke expansion.
+- **Transform & Appearance:** Nudge (`±10 px`), scale (`0.9×` / `1.1×`), rotate (`±15°`), flip, fill swatches, stroke width (`0/1/2/4/8`), cap (`Butt`/`Round`), join (`Miter`/`Bevel`), dashed stroke switch, blend modes (`Normal`/`Multiply`/`Screen`, not in an exported SVG or PDF yet), and opacity slider.
+- **Pathfinder & Path Ops:** `Unite`, `Subtract`, `Intersect`, `Exclude` booleans on two selected shapes, plus `Clip Mask` / `Release` (not in an exported SVG or PDF yet), `To Path`, `Reverse`, and `Outline` stroke expansion.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 6: Radial Mandala artwork with a selected Radius Dimension annotation showing the contextual Dimension Annotation inspector." -->
 ![Radial Mandala Artwork with Dimension Annotation Inspector](img/mandala_light.png)
@@ -61,23 +61,23 @@ The **Props** tab adapts automatically to the active selection:
 
 ### FX Tab
 
-The **FX** tab provides non-destructive style effects and live vector generators:
+The **FX** tab provides non-destructive style effects (glow and shadow) and generators that make new shapes. The names say *Live*, but the new shapes do not follow when you change the first one:
 
-- **Outer Glow & Drop Shadow:** Toggle switches, glow color swatches, Soft/Hard shadow presets, and Blur / Opacity sliders.
-- **Live Blend (Ribbons):** Select 2 shapes, choose step count (`2–24`), and interpolate smooth color/path ribbons between them.
-- **Live Repeat:** Generate **Radial Repeat** mandalas (`3–24` copies, `20–220 px` radius) or **Grid Repeat** arrays (`2×3`, `3×3`, `4×4`).
-- **Envelope Distort / Warp:** Apply `Arc`, `Flag`, `Bulge`, or `Rise` deformations with bend strength from `-100%` to `+100%`.
+- **Outer Glow & Drop Shadow:** Toggle switches, glow color swatches, Soft/Hard shadow presets, and Blur / Opacity sliders. You can change them at any time. They are not in an exported SVG or PDF yet.
+- **Live Blend (Ribbons):** Select 2 shapes, choose step count (`2–24`), and make the shapes between them.
+- **Live Repeat:** Makes copies: **Radial Repeat** mandalas (`3–24` copies, `20–220 px` radius) or **Grid Repeat** arrays (`2×3`, `3×3`, `4×4`).
+- **Envelope Distort / Warp:** Apply `Arc`, `Flag`, `Bulge`, or `Rise` deformations with bend strength from `-100%` to `+100%`. This changes the shape itself: a circle or a text becomes a path.
 
-<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: Live FX tab demonstrating multi-step Live Blend ribbons, Outer Glow/Drop Shadow switches, and Radial/Grid Repeat controls." -->
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: FX tab with the shapes that Live Blend made between two lines, Outer Glow/Drop Shadow switches, and Radial/Grid Repeat controls." -->
 ![Live FX Inspector and Blend Ribbons](img/fx_panel_light.png)
 
 ### Color Tab
 
-The **Color** tab embeds PoraUI's native color widgets (`poraui.color_area`, `poraui.color_slider`, `poraui.color_field`, and `poraui.color_swatch_picker`) with a **Fill / Stroke** target toggle, **Swap**, **None** (clear fill), and **Linear / Radial Gradient** controls with secondary stop swatches and angle slider (`0–360°`). See Figure 5 in [Your First Poster and Icon in 5 Minutes](03_first_project_guide.md) for the live Color Picker layout.
+The **Color** tab embeds PoraUI's native color widgets (`poraui.color_area`, `poraui.color_slider`, `poraui.color_field`, and `poraui.color_swatch_picker`) with a **Fill / Stroke** target toggle, **Swap**, **None** (clear fill), and **Linear / Radial Gradient** controls with secondary stop swatches and angle slider (`0–360°`). In an exported PDF a gradient becomes one colour. See Figure 5 in [Your First Poster and Icon in 5 Minutes](03_first_project_guide.md) for the live Color Picker layout.
 
 ## Multi-Artboards, File Browser, and Theme Persistence
 
-- **Boards Tab:** Add, duplicate, select, or delete artboards, apply quick size presets (`800×600`, `600×700`, `1080×1080`), and set per-artboard background colors.
+- **Boards Tab:** Add, duplicate, select, or delete artboards, apply quick size presets (`800×600`, `600×700`, `1080×1080`), and set per-artboard background colors. An exported PDF has only the first artboard.
 - **PoraUI File Browser (`Open`, `Save As`, `Export Artwork`):** Features a `Places` sidebar (`Home`, `Desktop`, `Documents`, `Downloads`, `Pictures`), `Recent` files list, parent folder button, clickable `poraui.breadcrumbs`, live `poraui.search_field` filtering, `poraui.list_box` directory view showing folders and supported vector files (`.bvec`, `.bvecz`, `.svg`), and overwrite warnings when replacing an existing file.
 - **Unsaved Changes Guard:** Attempting to load a demo preset while the active document has unsaved edits (`dirty == true`) opens a confirmation modal (`Don't Save`, `Cancel`, `Save…`) before discarding work.
 - **Light / Dark:** one setting for all Blood windows, kept in `~/.config/hero-blood/theme.env` (`THEME_DARK=true` or `false`). Recent file paths are kept in `$PATH_VAR/hvector_ui_recent.txt`.

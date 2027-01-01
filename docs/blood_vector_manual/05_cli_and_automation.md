@@ -7,7 +7,7 @@
 <!-- mdbooklet:avoid-break-start -->
 | Command | Syntax | Purpose |
 |---|---|---|
-| `new` | `hvector new OUT [--preset empty\|poster\|shapes\|neon\|mandala\|ribbons] [--width W] [--height H] [--title T]` | Create a new `.bvec`, `.bvecz`, `.svg`, `.pdf`, or raster file |
+| `new` | `hvector new OUT [--preset empty\|poster\|shapes] [--width W] [--height H] [--title T]` | Create a new `.bvec`, `.bvecz`, `.svg`, `.pdf`, or raster file |
 | `info` | `hvector info FILE [--json]` | Print artboard dimensions, layer list, and item counts |
 | `render` | `hvector render IN OUT [--width W] [--height H] [--scale S] [--quality Q] [--bg #hex\|transparent]` | Rasterize a vector file to `.png`, `.jpg`, `.bmp`, or `.qoi` |
 | `convert` | `hvector convert IN OUT [--width W] [--height H] [--scale S]` | Convert between `.bvec`, `.bvecz`, `.svg`, `.pdf`, and raster formats |
@@ -15,6 +15,18 @@
 | `batch` | `hvector batch SCRIPT.json [--in FILE] [--out FILE] [--export FILE]` | Run a JSON array of commands atomically as one undo step |
 | `commands` | `hvector commands [--json]` | List every registered command ID, category, shortcut, and parameter schema |
 <!-- mdbooklet:avoid-break-end -->
+
+The other examples of the window are commands: `hvector run --cmd doc.demo_neon --out neon.bvec`, and in the same way `doc.demo_mandala` and `doc.demo_ribbons`. As a `--preset` they do not work: you get an empty file.
+
+Make a poster, look what is in it, and export it:
+
+```sh
+hvector new demo.bvec --preset poster
+hvector info demo.bvec
+hvector render demo.bvec demo.png --width 1200 --height 960
+hvector convert demo.bvec demo.svg
+hvector convert demo.bvec demo.pdf
+```
 
 ## Engine Command Catalog
 

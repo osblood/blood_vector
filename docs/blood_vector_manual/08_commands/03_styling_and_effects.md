@@ -13,7 +13,7 @@ All `style.*` and `effect.*` commands operate on every currently selected item. 
 | `style.set_stroke` | `{color, width?}` | Set stroke color (`"none"` removes stroke) and width in px (default `2.0`; `width <= 0` removes stroke) |
 | `style.set_stroke_style` | `{cap?, join?, dashed?}` | Configure stroke cap (`butt\|round\|square`), join (`miter\|round\|bevel`), and dashed toggle (`true` applies `[8, 5]` dash pattern) |
 | `style.set_opacity` | `{opacity}` | Set item opacity clamped to `0.0..1.0` |
-| `style.set_blend` | `{mode}` | Set Porter-Duff compositing blend mode (`normal\|multiply\|screen\|overlay\|darken\|lighten`) |
+| `style.set_blend` | `{mode}` | Set Porter-Duff compositing blend mode (`normal\|multiply\|screen\|overlay\|darken\|lighten`). Not in an exported SVG or PDF yet |
 
 ### Example: Gradient Fill, Dashed Stroke & Blend Mode
 
@@ -29,6 +29,8 @@ hvector run \
 ```
 
 ## Live Effects & Warp (`effect.*`)
+
+Glow and shadow stay adjustable, and are drawn on the screen and in PNG, JPEG, BMP and QOI. They are not in an exported SVG or PDF yet. `effect.warp` changes the shape itself.
 
 <!-- mdbooklet:avoid-break-start -->
 | Command ID | Parameters | Description |
@@ -50,6 +52,8 @@ hvector run \
 ```
 
 ## Groups, Clipping Masks & Generators (`object.*`)
+
+`object.blend`, `object.repeat_radial` and `object.repeat_grid` make ordinary new shapes. They do not follow when you change the first shape later. A clipping mask is not in an exported SVG or PDF yet: there the whole shape is shown.
 
 | Command ID | Shortcut | Parameters | Description |
 |---|---|---|---|
