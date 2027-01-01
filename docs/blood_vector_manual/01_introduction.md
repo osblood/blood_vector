@@ -2,6 +2,8 @@
 
 Blood Vector is a native GPU vector graphics studio (`hvector_ui`) and headless binary RPC / CLI engine (`hvector`) written in Blood `0.0.29` on BloodHeroUI (`poraui.*`). Inspired by Adobe Illustrator, Affinity Designer, Inkscape, and Figma, it brings a clean layered geometry kernel, a unified 73-command registry shared across the desktop studio, CLI, and OSchema RPC backend, an anti-aliased CPU rasterizer, and lossless vector/raster format I/O into the Hero ecosystem.
 
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hvector` is one of them.
+
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 1: Blood Vector Studio in Light appearance showing Neon Drive artwork, Character & Type inspector, floating contextual toolbar, and always-visible Layers dock." -->
 ![Blood Vector Studio in Light Appearance](img/canvas_light.png)
 
