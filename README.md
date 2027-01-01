@@ -1,6 +1,6 @@
 # Blood Vector (`hvector` & `hvector_ui`)
 
-Native vector graphics editor, headless OSchema binary RPC service, and CLI written in Blood (`0.0.28`) on BloodHeroUI (PoraUI) — a clean-room port inspired by [VectorCraft](https://github.com/storytold/vectorcraft).
+Native vector graphics editor, headless OSchema binary RPC service, and CLI written in Blood (`0.0.29`) on BloodHeroUI (PoraUI) — a clean-room port inspired by [VectorCraft](https://github.com/storytold/vectorcraft).
 
 ## Architecture
 
