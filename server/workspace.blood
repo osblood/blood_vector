@@ -17,11 +17,14 @@ pub struct DocSlot {
 pub struct WorkspaceState {
     pub docs: Vec<DocSlot> = []
     pub next_doc: u64 = 1
+    /// The start of each new number. See `fresh_ids`.
+    pub ids: str = "doc_"
     pub started_at: u64 = 0
 }
 
-pub fn WorkspaceState.new(started_at: u64 = 0) -> WorkspaceState {
-    WorkspaceState { started_at }
+/// `open`: what is open from the start. `ids`: see `fresh_ids`.
+pub fn WorkspaceState.new(started_at: u64 = 0, open: Vec<DocSlot> = [], ids: str = "doc_") -> WorkspaceState {
+    WorkspaceState { started_at, docs: open.clone(), ids: ids.clone() }
 }
 
 pub fn WorkspaceState.find_idx(st: WorkspaceState, doc_id: str) -> Option<u64> {
@@ -32,7 +35,7 @@ pub fn WorkspaceState.find_idx(st: WorkspaceState, doc_id: str) -> Option<u64> {
 }
 
 pub fn WorkspaceState.open_slot(mut st: WorkspaceState, doc: vec_doc.Document, path: str, saved: bool) -> u64 {
-    let id = "doc_${st.next_doc}"
+    let id = "${st.ids}${st.next_doc}"
     st.next_doc += 1
     st.docs.push(DocSlot {
         id

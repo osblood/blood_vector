@@ -115,15 +115,15 @@ pub layer DocumentApi.Live(state: std.sync.Mutex<vector_server.WorkspaceState>):
 
     fn document_save(request: DocumentSave) -> DocumentExported fails { rpcbin.Fault } {
         let _ = vector_server.require_caller()?
-        let snap: Option<(vec_doc.Document, str)> = state.with() { mut st =>
+        let snap: Option<(vec_doc.Document, str, u64)> = state.with() { mut st =>
             if st.find_idx(request.document_id) is .Some(i) {
                 let target = if request.path is .Some(p) { p.clone() } else { st.docs[i].path.clone() }
-                .Some((st.docs[i].session.doc.clone(), target))
+                .Some((st.docs[i].session.doc.clone(), target, st.docs[i].version))
             } else {
                 .None
             }
         }
-        let .Some((doc, path)) = snap else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
+        let .Some((doc, path, version)) = snap else { fail doc_fail(.NotOpen, "Document not open: ${request.document_id}") }
         if path.trim().is_empty() { fail doc_fail(.Wrong, "No path set for document; pass path in request") }
         let (fmt, bytes) = vector_server.save_document(doc, path) catch {
             vec_io.IoError { why } => fail doc_fail(.Io, why)
@@ -131,7 +131,8 @@ pub layer DocumentApi.Live(state: std.sync.Mutex<vector_server.WorkspaceState>):
         state.with() { mut st =>
             if st.find_idx(request.document_id) is .Some(i) {
                 st.docs[i].path = path.clone()
-                st.docs[i].saved = true
+                // Somebody may have changed it while it was written.
+                if st.docs[i].version == version { st.docs[i].saved = true }
             }
         }
         DocumentExported { path, format: fmt, bytes }

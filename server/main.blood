@@ -26,7 +26,7 @@ priv fn about_info(c: rpcbin.Carried) -> command_line.About {
     }
 }
 
-priv layer RpcApp(state: std.sync.Mutex<WorkspaceState>): rpcbin.Handler needs { std.sys.Fs, std.sys.Clock } {
+priv layer RpcApp(state: std.sync.Mutex<WorkspaceState>, folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>): rpcbin.Handler needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         provide { rpcbin.Caller.Is(who) } {
             provide {
@@ -42,17 +42,28 @@ priv layer RpcApp(state: std.sync.Mutex<WorkspaceState>): rpcbin.Handler needs {
     fn follow(_index: u64, _who: rpcbin.SessionInfo, _query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } {
         rpcbin.no_stream()?
     }
+
+    fn rest() -> rpcbin.Resting { resting_of(writing) }
+    fn closing() { keep_last(folder, state, written, writing) }
 }
 
 /// Separate function so the Mutex is passed as a `view` parameter into `RpcApp`.
 priv fn serve_loop(
     server: rpcbin.Server,
     state: view std.sync.Mutex<WorkspaceState>,
+    folder: str,
+    written: std.sync.Mutex<Written>,
+    writing: std.sync.Mutex<Writing>,
     bus: rpcbin.Bus,
     watch: std.sys.SignalWatcher,
 ) -> u8 needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } {
-    provide { RpcApp(state) } {
-        rpcbin.serve_until_told(server, bus, watch)
+    scope {
+        let keeper = fork { keep_loop(folder, state, written, writing) }
+        let code = provide { RpcApp(state, folder, written, writing) } {
+            rpcbin.serve_until_told(server, bus, watch)
+        }
+        std.tasks.Task.cancel(move keeper)
+        code
     }
 }
 
@@ -75,9 +86,16 @@ priv fn serve_as(service_name: str, ab: command_line.About) -> u8
     }
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
-    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+    let folder = open_folder(service_name)
+    let (open, in_folder, wrong) = open_again(folder)
+    for w in wrong { std.sys.Stdio.eprintln("$service_name: cannot open again: $w") }
+    let written = std.sync.Mutex.new(in_folder)
+    defer { let _ = std.sync.Mutex.into_inner(move written) }
+    let writing = std.sync.Mutex.new(Writing {})
+    defer { let _ = std.sync.Mutex.into_inner(move writing) }
+    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs(), open, fresh_ids("doc")))
     defer { let _ = std.sync.Mutex.into_inner(move state) }
-    let code = serve_loop(server, state, bus, watch)
+    let code = serve_loop(server, state, folder, written, writing, bus, watch)
     std.sys.Signals.close(move watch) ?? ()
     code
 }

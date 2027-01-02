@@ -57,6 +57,7 @@ Older drawing apps do other things better: real fonts, and an exported file that
 ## How far it is
 
 - **It works:** shapes, curves, cutting and adding, colours, layers, boards, undo up to 100 steps, and the files in [Formats](06_formats_and_rendering.md). Automatic tests cover the library, the service and the window: see [Testing](08_development_and_testing.md).
+- **Open work of the service stays open over a stop:** it is written some seconds after each change. Only what you could undo is gone then.
 - **SVG and PDF do not have everything yet.** A glow, a shadow, a way of mixing and a cut-out by another shape (*clipping mask*) are missing in them. In a PDF, a colour that flows becomes one colour, and only the first board is there. A PNG does have the effects.
 - **No fonts.** On the screen and in a PNG, letters are drawn with simple lines of our own. In an SVG they are text, so another app shows them with its own font. In a PDF they are in Helvetica.
 - **Repeat, blend and bend make new shapes.** When you change the first shape later, the others do not follow.
