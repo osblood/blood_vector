@@ -64,7 +64,7 @@ Each layer depends strictly on packages below it and never pulls UI or GPU libra
 | `ui/hvector_tests.blood` | Hostless `poraui.scene.Harness` tests exercising menus, tools, inspector tabs, file browser, modals, and shortcuts |
 <!-- mdbooklet:avoid-break-end -->
 
-## Shared Libraries via `lib.mk`
+## Shared Libraries
 
 Shared Hero and UI packages are mirrored on demand into `lib/` by `make libs` from `../blood_lib` and `../poraui`, while the five repository-owned libraries are listed in `lib.own` and tracked in Git:
 

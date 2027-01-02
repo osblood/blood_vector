@@ -4,7 +4,7 @@ Blood Vector enforces strict compiler checking, zero lint warnings, pixel-level 
 
 ## Build and Verification Targets
 
-All workflows are driven from the repository `Makefile` and `repo.mk` using Blood `0.0.29`:
+All workflows are driven from `hlab.toml` and the standard `Makefile`, using Blood `0.0.29`:
 
 <!-- mdbooklet:avoid-break-start -->
 | Target | Description |

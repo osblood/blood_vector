@@ -1,0 +1,15 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_vector: headless binary RPC backend + CLI (`hvector`, server/) and native GPU PoraUI window (`hvector_ui`, ui/).
+
+[[program]]
+name = "hvector"
+dir = "server"
+
+[[program]]
+name = "hvector_ui"
+dir = "ui"
+kind = "window"
+
+[[pictures]]
+program = "hvector_ui"
+scenes = ["canvas", "menu", "color", "fx_panel", "mandala", "shapes", "layers", "export_modal", "open_modal", "empty"]
